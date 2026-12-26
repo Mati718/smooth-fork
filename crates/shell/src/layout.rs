@@ -152,6 +152,27 @@ mod tests {
         }
     }
     #[test]
+    fn panels_at_the_ends_of_the_bar_stay_on_the_screen() {
+        let sh = shared();
+        for (w, h) in [(2560.0, 1440.0), (1920.0, 1080.0), (1366.0, 768.0)] {
+            for (i, size) in [(Island::Clipboard, (800.0, 560.0)), (Island::Ai, (404.0, 420.0)), (Island::Disk, (330.0, 300.0)), (Island::Cpu, (340.0, 460.0))] {
+                for edge in [Edge::Bottom, Edge::Top] {
+                    let (mut ctx, mut st) = screen(w, h);
+                    st.cfg.bar.edge = edge;
+                    st.cfg.bar.order = vec![Island::Disk, Island::Cpu, Island::Status, Island::Pill, Island::Apps, Island::Ai, Island::Clipboard];
+                    let rest = islands(&st, &sh, &mut ctx, None).into_iter().find(|x| x.0 == i).unwrap().1;
+                    let v = islands(&st, &sh, &mut ctx, Some((i, size)));
+                    let r = v.iter().find(|x| x.0 == i).unwrap().1;
+                    assert_eq!((r.w, r.h), size);
+                    // It keeps the edge its island lies on, and covers the place it grew from.
+                    assert_eq!(if edge == Edge::Bottom { r.bottom() - rest.bottom() } else { r.y - rest.y }, 0.0);
+                    assert!(r.x <= rest.x && r.right() >= rest.right() && r.right() <= w - MARGIN, "{i:?} {r:?} on {w}");
+                    assert!(v.windows(2).all(|p| p[0].1.right() <= p[1].1.x), "{v:?}");
+                }
+            }
+        }
+    }
+    #[test]
     fn popovers_clear_the_bar_on_both_edges() {
         let sh = shared();
         for (w, h) in [(1920.0, 1080.0), (1366.0, 768.0), (800.0, 600.0), (540.0, 960.0)] {

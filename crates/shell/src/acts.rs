@@ -49,7 +49,7 @@ impl App {
                 if self.is_open(&w, at.monitor) && !self.soft {
                     self.close(true)
                 } else {
-                    let from = (self.st.cfg.bar.floating_panels && panel_owner(&w).is_some() || matches!(w, What::Widget(smooth_core::config::Island::Apps))).then_some(at.from);
+                    let from = (self.st.cfg.bar.floating_panels && panel_owner(&self.st, &w).is_some() || matches!(w, What::Widget(smooth_core::config::Island::Apps))).then_some(at.from);
                     self.open(w, Some(at.monitor), from)
                 }
             }
@@ -328,6 +328,17 @@ impl App {
             Act::Wallpaper(p) => util::thread("set wallpaper", move || {
                 wallpaper::set(&p);
             }),
+            Act::TopBy(memory) => {
+                self.st.top_by_memory = memory;
+                // The ones already here in the new order, until the right ones come.
+                if memory {
+                    self.st.top.sort_by_key(|p| std::cmp::Reverse(p.memory));
+                } else {
+                    self.st.top.sort_by(|a, b| b.cpu.total_cmp(&a.cpu));
+                }
+                self.later(Tick::Stats, 0);
+                self.dirty |= topic::VIEW;
+            }
             Act::ScreenDay(d) => {
                 self.st.screen_day = d.clamp(-59, 0);
                 self.dirty |= topic::VIEW | topic::SCREEN;
@@ -418,7 +429,7 @@ impl App {
         match front.filter(|_| !away) {
             Some(i) if w.len() == 1 => {
                 self.close(false);
-                self.poke(id, Poke::Dip);
+                self.catch(id, crate::app::FLIGHT);
                 wins::minimize(w[i]);
             }
             Some(_) => {
@@ -583,7 +594,7 @@ impl App {
                     self.say(tr("There is no such file"), &from);
                 }
             }
-            Field::Name | Field::Font | Field::Github => self.set_field(None),
+            Field::Name | Field::Font | Field::TintColour | Field::Github => self.set_field(None),
         }
     }
     /// Fields that hold a setting take effect when they are left.
@@ -593,6 +604,10 @@ impl App {
         match f {
             Field::Name => self.set(|c| c.general.name = t),
             Field::Font => self.set(|c| c.look.font = t),
+            // Shown empty while the tint follows something, which leaving the field must not undo.
+            Field::TintColour if t.is_empty() && self.st.cfg.look.tint_follows() => {}
+            Field::TintColour if t.is_empty() || smooth_core::color::Color::parse(&t).is_some() => self.set(|c| c.look.tint_colour = t),
+            Field::TintColour => self.say(tr("That is no colour"), "#rrggbb"),
             Field::Github => {
                 // A pasted address of the profile is fine too.
                 let name = t.trim_end_matches('/').rsplit(['/', '@']).next().unwrap_or("").to_string();

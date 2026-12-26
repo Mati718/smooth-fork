@@ -275,7 +275,7 @@ impl App {
             _ => None,
         };
         if self.soft {
-            let over_it = matches!(hit, Some((_, s, _)) if s == Slot::Pop || matches!(s, Slot::Bar(i) if self.panel().and_then(crate::overlay::panel_owner) == Some(i)));
+            let over_it = matches!(hit, Some((_, s, _)) if s == Slot::Pop || matches!(s, Slot::Bar(i) if self.panel().and_then(|w| crate::overlay::panel_owner(&self.st, w)) == Some(i)));
             match (&windows, self.panel()) {
                 (Some(a), Some(What::Windows(b))) if a == b => self.cancel(Tick::Unhover),
                 // From one app to the next without waiting.
@@ -541,6 +541,7 @@ impl App {
                 }
             }
             Slide::Tint => self.set(|c| c.look.tint = 0.3 + 0.65 * v),
+            Slide::TintAmount => self.set(|c| c.look.tint_amount = v),
             Slide::IconSize => self.set(|c| c.bar.icon_size = (Bar::ICON_SIZE_MIN + (Bar::ICON_SIZE_MAX - Bar::ICON_SIZE_MIN) * v).round()),
         }
     }
@@ -1122,10 +1123,18 @@ impl App {
             Some((x, y)) => {
                 self.at_the_edge(n);
                 let (x, y) = self.screens[n].point(x, y);
-                let on_pill = matches!(self.screens[n].hit(&self.st, x, y), Some((Slot::Bar(Island::Pill), _)));
-                if on_pill && self.shown.panel.is_none() && self.st.cfg.home.stash {
-                    (self.st.tab, self.st.day) = (Tab::Stash, self.st.today());
-                    if let (m, Some(r)) = (self.screens[n].m.id, self.screens[n].island(Island::Pill)) {
+                let on = match self.screens[n].hit(&self.st, x, y) {
+                    Some((Slot::Bar(i @ (Island::Pill | Island::Clipboard)), _)) if self.shown.panel.is_none() => self.screens[n].island(i),
+                    _ => None,
+                };
+                if let Some(r) = on {
+                    let m = self.screens[n].m.id;
+                    if self.st.cfg.bar.order.contains(&Island::Clipboard) {
+                        self.st.sort = smooth_core::stash::Sort::All;
+                        self.first_clip();
+                        self.open_soft(What::Clips, m, self.screens[n].island(Island::Clipboard).unwrap_or(r));
+                    } else if self.st.cfg.stash_in_home() {
+                        (self.st.tab, self.st.day) = (Tab::Stash, self.st.today());
                         self.open_soft(What::Home, m, r);
                     }
                 }

@@ -9,6 +9,7 @@ pub mod feeds;
 pub mod i18n;
 pub mod ics;
 pub mod layout;
+pub mod players;
 pub mod quickadd;
 pub mod release;
 pub mod removal;
@@ -20,7 +21,8 @@ pub mod toast;
 pub mod tray_menu;
 pub mod usage;
 
+pub use smooth_shapes::drain;
 pub use smooth_shapes::{color, geom, rect, Rect};
 
 /// The one place the product name lives.
-pub const APP: &str = "Smooth";
+pub const APP: &str = "Smooth Fork";

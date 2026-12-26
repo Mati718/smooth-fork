@@ -2,7 +2,8 @@
 use super::bar::*;
 use crate::state::*;
 use crate::ui::*;
-use smooth_core::config::{Count, Island, Seat};
+use smooth_core::color::Color;
+use smooth_core::config::{Count, Island, Part, Seat, SystemStyle};
 use smooth_core::date::{span, Date, DAY};
 use smooth_core::i18n::{capital, plural, tr, weekday, weekday_short};
 use smooth_core::usage::{seats, Plan, Window};
@@ -13,13 +14,15 @@ use smooth_platform::wins::Win;
 const PAD: f32 = 18.0;
 const TOP: usize = 6;
 const TRANSPORT: f32 = 44.0;
+/// Empty space under the last row of a list, which would add to the edge of the panel.
+const SLACK: f32 = 7.0;
 /// One window among those of an app.
 pub const PREVIEW: (f32, f32) = (230.0, 170.0);
 
 pub fn size(st: &State, ctx: Ctx, w: &What) -> (f32, f32) {
     let max = ctx.h - 90.0;
     match w {
-        What::Weather => (400.0, 376.0),
+        What::Weather => (400.0, 379.0),
         What::Windows(id) => {
             let n = st.windows_on(id, ctx.monitor).len().max(1);
             let cols = n.min(4) as f32;
@@ -27,11 +30,15 @@ pub fn size(st: &State, ctx: Ctx, w: &What) -> (f32, f32) {
             (cols * 236.0 + 20.0, (n.div_ceil(4) as f32 * 176.0 + 20.0 + keys).min(max))
         }
         What::Widget(i) => match i {
-            Island::Memory | Island::Cpu => (340.0, PAD * 2.0 + 30.0 + 92.0 + 34.0 + TOP as f32 * 38.0),
-            Island::Network => (340.0, PAD * 2.0 + 30.0 + 150.0 + 66.0),
-            Island::Disk => (330.0, PAD * 2.0 + 34.0 + st.stats.disks.len().max(1) as f32 * 72.0 + 40.0),
+            Island::System => {
+                let (disks, programs) = system_rows(st);
+                (404.0, PAD * 2.0 + 34.0 + LOAD + 8.0 + disks as f32 * 72.0 + 34.0 + programs as f32 * 38.0 + 8.0 + 34.0)
+            }
+            Island::Memory | Island::Cpu => (340.0, PAD * 2.0 + 34.0 + 92.0 + 34.0 + TOP as f32 * 38.0 - SLACK),
+            Island::Network => (340.0, PAD * 2.0 + 34.0 + 150.0 + 66.0),
+            Island::Disk => (330.0, PAD * 2.0 + 34.0 + st.stats.disks.len().max(1) as f32 * 72.0 + 34.0),
             Island::Ai => (404.0, (PAD * 2.0 + 34.0 + if plans(st).next().is_none() { 210.0 } else { plans_height(st) - 10.0 }).min(max).min(620.0)),
-            Island::Github => (400.0, 260.0),
+            Island::Github => (400.0, 264.0),
             Island::ScreenTime => (350.0, PAD * 2.0 + 40.0 + 60.0 + 118.0 + 8.0 + 6.0 * 38.0),
             Island::Wallpaper => (440.0, 460.0f32.min(max)),
             Island::Apps => {
@@ -44,9 +51,90 @@ pub fn size(st: &State, ctx: Ctx, w: &What) -> (f32, f32) {
     }
 }
 
+/// The cards of the processor and the memory.
+const LOAD: f32 = 106.0;
+/// How many disks and programs the panel of the computer shows. Many disks leave less room for programs.
+fn system_rows(st: &State) -> (usize, usize) {
+    let disks = st.stats.disks.len().clamp(1, 4);
+    (disks, if disks > 2 { 3 } else { 5 })
+}
+fn system(ui: &mut Ui, mut a: Rect) {
+    let (st, c, s) = (ui.st, ui.c, &ui.st.stats);
+    let (disks, programs) = system_rows(st);
+    let rings = st.cfg.system.style == SystemStyle::Rings;
+    title(ui, &mut a, tr("Computer"), "");
+    let cards = a.cut_top(LOAD).columns(2, 8.0);
+    a.cut_top(8.0);
+    let of = format!("{} / {}", bytes(s.mem_used), bytes(s.mem_total));
+    for (r, (memory, glyph, name, v, note)) in cards.into_iter().zip([(false, g::CPU, tr("Processor"), s.cpu, ""), (true, g::MEMORY, tr("Memory"), s.memory(), of.as_str())]) {
+        let on = memory == st.top_by_memory;
+        ui.card(r);
+        if on {
+            ui.out.ring = Some((r, 16.0));
+        }
+        // It also says what the list below goes by.
+        let spot = ui.spot(r, name, 16.0, Act::TopBy(memory));
+        spot.role = Role::Radio(on);
+        spot.detail = percent(v);
+        let mut q = r.inset(14.0, 12.0);
+        let mut head = q.cut_top(18.0);
+        // With rings on the bar this is where one learns which is which.
+        let ink = if rings { part_color(st, if memory { Part::Memory } else { Part::Cpu }) } else { c.dim };
+        ui.p.icon(glyph, head.cut_left(16.0), 14.0, ink);
+        head.cut_left(7.0);
+        ui.text(name, head, 12.5, 400, c.dim);
+        q.cut_top(4.0);
+        ui.text(&percent(v), q.cut_top(30.0), 24.0, 600, c.text);
+        if memory {
+            ui.text(note, rect(q.x, q.y - 1.0, q.w, 15.0), 11.5, 400, c.faint);
+            bar(ui, rect(q.x, q.bottom() - 7.0, q.w, 7.0), v);
+        } else {
+            let mut h: Vec<f32> = st.cpu.iter().copied().collect();
+            while h.len() < 60 {
+                h.insert(0, 0.0);
+            }
+            ui.p.chart(rect(q.x, q.y - 1.0, q.w, q.h + 1.0), &h, 1.8, load_color(&c, v), true);
+        }
+    }
+    for (n, d) in st.stats.disks.iter().take(disks).enumerate() {
+        // The ring stands for the first one.
+        disk(ui, a.cut_top(72.0), d, (rings && n == 0).then(|| part_color(st, Part::Disk)));
+    }
+    if st.stats.disks.is_empty() {
+        a.cut_top(72.0);
+    }
+    top(ui, a.cut_top(34.0 + programs as f32 * 38.0), programs, st.top_by_memory);
+    a.cut_top(8.0);
+    let foot = a.cut_top(34.0).columns(2, 8.0);
+    ui.button(foot[0], None, tr("Task Manager"), Kind::Normal, Act::Url("taskmgr.exe".into()));
+    ui.button(foot[1], None, tr("Free up space"), Kind::Normal, Act::Url("ms-settings:storagesense".into()));
+}
+/// How full something is.
+fn bar(ui: &Ui, b: Rect, v: f32) {
+    ui.p.fill(b, b.h / 2.0, ui.c.track);
+    ui.p.fill(rect(b.x, b.y, (b.w * v).max(b.h), b.h), b.h / 2.0, load_color(&ui.c, v));
+}
+/// The card of a disk, with the space under it.
+fn disk(ui: &mut Ui, mut r: Rect, d: &smooth_platform::stats::Disk, mark: Option<Color>) {
+    let c = ui.c;
+    r.h -= 8.0;
+    ui.card(r);
+    let mut q = r.inset(14.0, 11.0);
+    let name = if d.label.is_empty() { format!("{} {}:", tr("Disk"), d.letter) } else { format!("{} ({}:)", d.label, d.letter) };
+    let mut t = q.cut_top(20.0);
+    ui.right(&format!("{} {} · {} {}", percent(d.busy), tr("active"), bytes(d.free), tr("free")), t.cut_right(180.0), 12.0, 400, c.dim);
+    if let Some(col) = mark {
+        ui.p.icon(g::DISK, t.cut_left(16.0), 14.0, col);
+        t.cut_left(7.0);
+    }
+    ui.text(&name, t, 13.0, 600, c.text);
+    bar(ui, rect(q.x, q.bottom() - 10.0, q.w, 7.0), d.used());
+    ui.spot(r, &name, 16.0, Act::Url(format!("{}:\\", d.letter)));
+}
+
 fn title(ui: &mut Ui, a: &mut Rect, s: &str, right: &str) {
     let mut h = a.cut_top(24.0);
-    a.cut_top(6.0);
+    a.cut_top(10.0);
     let w = ui.p.measure(right, 12.5, 400) + 4.0;
     ui.right(right, h.cut_right(w), 12.5, 400, ui.c.dim);
     ui.text(s, h, 15.0, 600, ui.c.text);
@@ -68,12 +156,14 @@ pub fn draw(ui: &mut Ui, w: &What) {
         _ => return,
     };
     match i {
+        Island::System => system(ui, a),
         Island::Memory => {
             let s = &st.stats;
             let v = if s.mem_total > 0 { s.mem_used as f32 / s.mem_total as f32 } else { 0.0 };
             title(ui, &mut a, tr("Memory"), &format!("{} / {}", bytes(s.mem_used), bytes(s.mem_total)));
             big(ui, &mut a, v, tr("in use"));
-            top(ui, a, true);
+            a.h += SLACK;
+            top(ui, a, TOP, true);
         }
         Island::Cpu => {
             title(ui, &mut a, tr("Processor"), "");
@@ -87,7 +177,8 @@ pub fn draw(ui: &mut Ui, w: &What) {
                 h.insert(0, 0.0);
             }
             ui.p.chart(r, &h, 2.0, load_color(&c, st.stats.cpu), true);
-            top(ui, a, false);
+            a.h += SLACK;
+            top(ui, a, TOP, false);
         }
         Island::Network => {
             title(ui, &mut a, tr("Network"), if st.net.name.is_empty() { tr("Not connected") } else { &st.net.name });
@@ -112,22 +203,9 @@ pub fn draw(ui: &mut Ui, w: &What) {
         }
         Island::Disk => {
             title(ui, &mut a, tr("Disks"), "");
-            a.cut_top(4.0);
             for d in &st.stats.disks {
-                let r = a.cut_top(72.0).inset(0.0, 4.0);
-                ui.card(r);
-                let mut q = r.inset(14.0, 11.0);
-                let name = if d.label.is_empty() { format!("{} {}:", tr("Disk"), d.letter) } else { format!("{} ({}:)", d.label, d.letter) };
-                let mut t = q.cut_top(20.0);
-                ui.right(&format!("{} {} · {} {}", percent(d.busy), tr("active"), bytes(d.free), tr("free")), t.cut_right(180.0), 12.0, 400, c.dim);
-                ui.text(&name, t, 13.0, 600, c.text);
-                let b = rect(q.x, q.bottom() - 10.0, q.w, 7.0);
-                let v = 1.0 - d.free as f32 / d.total.max(1) as f32;
-                ui.p.fill(b, 3.5, c.track);
-                ui.p.fill(rect(b.x, b.y, (b.w * v).max(7.0), b.h), 3.5, load_color(&c, v));
-                ui.spot(r, &name, 16.0, Act::Url(format!("{}:\\", d.letter)));
+                disk(ui, a.cut_top(72.0), d, None);
             }
-            a.cut_top(6.0);
             ui.button(a.cut_top(34.0), None, tr("Free up space"), Kind::Normal, Act::Url("ms-settings:storagesense".into()));
         }
         Island::Ai => limits(ui, a),
@@ -135,7 +213,6 @@ pub fn draw(ui: &mut Ui, w: &What) {
         Island::ScreenTime => screen(ui, a),
         Island::Wallpaper => {
             title(ui, &mut a, tr("Wallpaper"), "");
-            a.cut_top(4.0);
             let foot = a.cut_bottom(34.0);
             a.cut_bottom(10.0);
             ui.button(foot, None, tr("Personalisation"), Kind::Normal, Act::Url("ms-settings:personalization-background".into()));
@@ -166,7 +243,7 @@ fn big(ui: &mut Ui, a: &mut Rect, v: f32, what: &str) {
     let r = a.cut_top(80.0);
     a.cut_top(12.0);
     ui.card(r);
-    let mut q = r.inset(16.0, 0.0);
+    let mut q = r.inset(12.0, 0.0);
     let ring = q.cut_left(56.0);
     ui.p.ring(ring.cx(), ring.cy(), 24.0, 6.0, v, load_color(&c, v), c.track);
     q.cut_left(16.0);
@@ -184,11 +261,11 @@ fn share(v: f32) -> String {
         s
     }
 }
-fn top(ui: &mut Ui, mut a: Rect, memory: bool) {
+fn top(ui: &mut Ui, mut a: Rect, n: usize, memory: bool) {
     let (st, c) = (ui.st, ui.c);
     ui.text(if memory { tr("Takes the most memory") } else { tr("Works the hardest") }, a.cut_top(28.0), 12.5, 600, c.dim);
     a.cut_top(6.0);
-    for p in st.top.iter().take(TOP) {
+    for p in st.top.iter().take(n) {
         let mut r = a.cut_top(38.0);
         ui.picture(&IconRef::App(p.exe.clone()), r.cut_left(26.0).center(24.0, 24.0));
         r.cut_left(10.0);
@@ -202,7 +279,7 @@ fn weather(ui: &mut Ui, mut a: Rect) {
     let Some(w) = &st.weather else { return };
     let town = st.cfg.weather.town.as_ref().map_or("", |t| t.name.as_str());
     let mut h = a.cut_top(64.0);
-    ui.p.text(sky_glyph(w.sky, w.day), h.cut_left(60.0), Ui::style(42.0, 400, c.text, smooth_compose::Align::Left));
+    ui.p.text(sky_glyph(w.sky, w.day), h.cut_left(60.0).offset(-6.0, 0.0), Ui::style(42.0, 400, c.text, smooth_compose::Align::Left));
     h.cut_left(8.0);
     ui.text(&degrees(st, w.temp), h.cut_left(84.0), 38.0, 600, c.text);
     ui.right(town, rect(h.x, h.y + 10.0, h.w, 22.0), 15.0, 600, c.text);
@@ -276,7 +353,9 @@ fn trouble(p: &Plan, now: i64) -> Option<String> {
 }
 fn plan_height(p: &Plan, now: i64) -> f32 {
     let lines = trouble(p, now).is_some() as u8 + (p.spare > 0) as u8;
-    26.0 + HEAD + p.windows.len() as f32 * LIMIT + lines as f32 * LINE + 10.0
+    // The space under the last bar is for what follows it.
+    let slack = if lines == 0 && !p.windows.is_empty() { 10.0 } else { 0.0 };
+    26.0 + HEAD + p.windows.len() as f32 * LIMIT + lines as f32 * LINE + 10.0 - slack
 }
 fn plans_height(st: &State) -> f32 {
     plans(st).map(|p| plan_height(p, utc(st))).sum()
@@ -284,13 +363,12 @@ fn plans_height(st: &State) -> f32 {
 
 fn limits(ui: &mut Ui, mut a: Rect) {
     let st = ui.st;
-    let gear = rect(a.right() - 26.0, a.y - 3.0, 30.0, 30.0);
+    let gear = rect(a.right() - 23.0, a.y - 3.0, 30.0, 30.0);
     let what = if st.cfg.ai.count == Count::Left { tr("what is left") } else { tr("what is used") };
     let w = ui.p.measure(tr("AI limits"), 15.0, 600) + 9.0;
     ui.text(what, rect(a.x + w, a.y + 1.0, a.w - w - 30.0, 24.0), 12.5, 400, ui.c.faint);
     title(ui, &mut a, tr("AI limits"), "");
     ui.icon_button(gear, g::SETTINGS, tr("Settings"), Act::Open(What::Settings(Page::Ai)));
-    a.cut_top(4.0);
     if plans(st).next().is_none() {
         let foot = a.cut_bottom(36.0);
         ui.empty(a, g::BOLT, tr("No numbers yet"), tr("Choose where they should come from"));
@@ -559,7 +637,7 @@ mod tests {
         st.owner.insert(1, "Player".into());
         st.wins.push(Win { hwnd: 1, title: "Other.exe".into(), aumid: "Player.Id".into(), exe: r"C:\Apps\Player.exe".into(), pid: 1, minimized: false, monitor: 1 });
         for (key, app) in [(1, "Other.exe"), (2, "player.EXE")] {
-            st.players.push(Player { key, app: app.into(), playing: key == 1, can_play_pause: true, can_prev: false, can_next: false });
+            st.players.push(Player { key, app: app.into(), title: String::new(), artist: String::new(), current: false, playing: key == 1, can_play_pause: true, can_prev: false, can_next: false });
         }
         st
     }

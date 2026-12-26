@@ -5,7 +5,7 @@ use smooth_compose::painter::Shared;
 use smooth_compose::Align;
 use smooth_core::agents::Phase;
 use smooth_core::color::{Color, Palette};
-use smooth_core::config::{Ai, Count, Detail, DiskShows, Island};
+use smooth_core::config::{Ai, Count, Detail, DiskShows, Island, Part, SystemStyle};
 use smooth_core::date::{countdown, minutes, span, Date};
 use smooth_core::feeds::Sky;
 use smooth_core::i18n::{plural, tr, weekday_short};
@@ -14,6 +14,8 @@ use smooth_core::{rect, Rect};
 pub const H: f32 = 40.0;
 pub const PILL_H: f32 = 46.0;
 pub const SLOT: f32 = 42.0;
+/// Free space at both ends of an island.
+const SIDE: f32 = 12.0;
 /// The sprite of the mark, among those of the apps.
 const START: &str = "start:";
 /// The picture of a screenshot in the pill.
@@ -76,7 +78,7 @@ pub fn draw(ui: &mut Ui, i: Island) {
         s.detail = detail(st, i);
         s.take = st.shot.map(|s| s.id).filter(|_| i == Island::Pill && st.pill() == Pill::Shot);
         // Without words on it, it says them when pointed at.
-        s.tip = (i == Island::Ai && st.cfg.ai.detail == Detail::Rings).then(|| s.detail.clone());
+        s.tip = (i == Island::System || i == Island::Ai && st.cfg.ai.detail == Detail::Rings).then(|| s.detail.clone());
     }
     island(&mut Flow { ui: Some(ui), sh, c, x: 0.0, h }, st, ctx, i);
 }
@@ -85,6 +87,14 @@ pub fn draw(ui: &mut Ui, i: Island) {
 fn detail(st: &State, i: Island) -> String {
     let s = &st.stats;
     match i {
+        Island::System => {
+            let mut all = vec![format!("{} {}", tr("Processor"), percent(s.cpu))];
+            if s.mem_total > 0 {
+                all.push(format!("{} {} / {}", tr("Memory"), bytes(s.mem_used), bytes(s.mem_total)));
+            }
+            all.extend(s.disks.first().map(|d| format!("{} {}: {} {}", tr("Disk"), d.letter, bytes(d.free), tr("free"))));
+            all.join(" · ")
+        }
         Island::Memory if s.mem_total > 0 => format!("{}, {}", percent(s.mem_used as f32 / s.mem_total as f32), bytes(s.mem_used)),
         Island::Cpu => percent(s.cpu),
         Island::Disk => s.disks.first().map_or(String::new(), |d| match st.cfg.bar.disk {
@@ -94,10 +104,15 @@ fn detail(st: &State, i: Island) -> String {
         Island::Network => format!("{} {}, {} {}", tr("Download"), speed(s.down), tr("Upload"), speed(s.up)),
         Island::Ai => {
             let all: Vec<_> = on_bar(st).map(|(p, w)| format!("{} {}", p.name, percent(st.cfg.ai.shown(w.used / 100.0)))).collect();
-            let what = if st.cfg.ai.count == Count::Left && !all.is_empty() { format!("{} ", tr("Left:")) } else { String::new() };
+            let what = match st.cfg.ai.count {
+                _ if all.is_empty() => String::new(),
+                Count::Left => format!("{} ", tr("Left:")),
+                Count::Used => format!("{} ", tr("Used:")),
+            };
             what + &all.join(", ")
         }
         Island::ScreenTime => span(st.screen.total(Date::of(st.now))),
+        Island::Clipboard if !st.stash.items.is_empty() => plural(st.stash.items.len() as u64, "item", "items", ["rzecz", "rzeczy", "rzeczy"]),
         _ => String::new(),
     }
 }
@@ -120,13 +135,17 @@ fn whole(st: &State, i: Island) -> Option<(String, Act)> {
             }
             Pill::Agents => match st.busy_agents()[..] {
                 [a] => (format!("{}: {}", a.title, doing(a.phase)), Act::Agent(a.id.clone())),
-                _ => ("T3 Code".into(), st.t3().map_or(Act::Toggle(What::Home), |a| Act::App(a.id.clone()))),
+                _ => ("T3 Code".into(), st.t3().map_or(Act::Toggle(st.pill_opens()), |a| Act::App(a.id.clone()))),
             },
             Pill::Shot => (tr("Screenshot").into(), Act::Open(What::Shot)),
             Pill::Code => (format!("{}: {}", tr("Copy"), st.code.as_ref()?.digits), Act::CopyCode),
-            Pill::Media => (st.track.as_ref().map(|t| format!("{} – {}", t.title, t.artist))?, Act::Toggle(What::Home)),
-            _ => (tr("Home").to_string(), Act::Toggle(What::Home)),
+            Pill::Media => (st.track.as_ref().map(|t| format!("{} – {}", t.title, t.artist))?, Act::Toggle(st.pill_opens())),
+            _ => {
+                let w = st.pill_opens();
+                (super::title(st, &w), Act::Toggle(w))
+            }
         }),
+        Island::System => w("Computer"),
         Island::Memory => w("Memory"),
         Island::Cpu => w("Processor"),
         Island::Disk => w("Disks"),
@@ -135,6 +154,7 @@ fn whole(st: &State, i: Island) -> Option<(String, Act)> {
         Island::Github => w("GitHub"),
         Island::ScreenTime => w("Screen time"),
         Island::Wallpaper => w("Wallpaper"),
+        Island::Clipboard => Some((tr("Clipboard").into(), Act::Toggle(What::Clips))),
         Island::Status | Island::Apps | Island::Tray => None,
     }
 }
@@ -176,6 +196,21 @@ pub fn limit(ai: &Ai, used: f32) -> String {
 pub fn speed(v: f64) -> String {
     format!("{}/s", bytes(v as u64))
 }
+
+/// Every part of the computer has a colour of its own, or rings in one another could not be told apart.
+pub fn part_color(st: &State, p: Part) -> Color {
+    st.cfg.system.colour(p, st.accent, st.pal.dark)
+}
+fn part(st: &State, p: Part) -> (f32, char) {
+    let s = &st.stats;
+    match p {
+        Part::Cpu => (s.cpu, g::CPU),
+        Part::Memory => (s.memory(), g::MEMORY),
+        Part::Disk => (s.disks.first().map_or(0.0, |d| d.used()), g::DISK),
+    }
+}
+/// The side of the rings of the computer.
+const RINGS: f32 = 30.0;
 
 fn gauge(f: &mut Flow, v: f32, glyph: char) {
     let c = f.c;
@@ -262,6 +297,37 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
         Island::Pill => return pill(f, st),
         Island::Apps => return apps(f, st, ctx),
         Island::Tray => return tray(f, st, ctx),
+        Island::System => match (st.cfg.system.style, &st.cfg.system.parts()[..]) {
+            // Alone, each of them has room to say more.
+            (SystemStyle::Numbers, [one]) => {
+                return island(
+                    f,
+                    st,
+                    ctx,
+                    match one {
+                        Part::Cpu => Island::Cpu,
+                        Part::Memory => Island::Memory,
+                        Part::Disk => Island::Disk,
+                    },
+                )
+            }
+            (SystemStyle::Rings, parts) => {
+                f.gap((f.h - RINGS) / 2.0);
+                f.add(RINGS, |ui, r| {
+                    for (n, p) in parts.iter().enumerate() {
+                        let (v, glyph) = part(st, *p);
+                        // Nearly full is worth more than a pretty colour.
+                        let col = if v > 0.8 { load_color(&c, v) } else { part_color(st, *p) };
+                        ui.p.ring(r.cx(), r.cy(), 13.2 - 4.2 * n as f32, 3.4, v, col, col.alpha(0.24));
+                        if parts.len() == 1 {
+                            ui.p.icon(glyph, r, 12.0, c.dim);
+                        }
+                    }
+                });
+                return f.gap((f.h - RINGS) / 2.0);
+            }
+            _ => {}
+        },
         Island::Status => {
             f.gap(6.0);
             let chunk = |f: &mut Flow, label: &str, detail: String, act: Act, draw: &mut dyn FnMut(&mut Flow)| {
@@ -305,7 +371,7 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                 }
             });
             let now = smooth_core::i18n::long_date(day) + ", " + &st.clock(minutes(st.now));
-            chunk(f, tr("Home"), now, Act::Toggle(What::Home), &mut |f| {
+            chunk(f, tr("Calendar and planner"), now, Act::Toggle(What::Home), &mut |f| {
                 f.text(&format!("{} {}", weekday_short(day.weekday()), day.d), 13.0, 400, c.dim);
                 f.gap(7.0);
                 f.sized(&st.clock(minutes(st.now)), &st.clock(20 * 60), 13.5, 600, c.text);
@@ -315,8 +381,19 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
         }
         _ => {}
     }
-    f.gap(10.0);
+    f.gap(SIDE);
     match i {
+        Island::System => {
+            for (n, p) in st.cfg.system.parts().into_iter().enumerate() {
+                let (v, glyph) = part(st, p);
+                f.gap(if n > 0 { 12.0 } else { 0.0 });
+                gauge(f, v, glyph);
+                f.gap(7.0);
+                // How full a disk is hardly changes, so its number needs no room to grow.
+                let s = percent(v);
+                f.sized(&s, if p == Part::Disk { &s } else { "88%" }, 13.0, 600, c.text);
+            }
+        }
         Island::Memory => {
             let s = &st.stats;
             let v = if s.mem_total > 0 { s.mem_used as f32 / s.mem_total as f32 } else { 0.0 };
@@ -422,6 +499,14 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
             f.gap(5.0);
             f.text(&span(st.screen.total(day)), 13.0, 600, c.text);
         }
+        Island::Clipboard => {
+            f.icon(g::STASH, 15.0, c.dim);
+            if !st.stash.items.is_empty() {
+                f.gap(7.0);
+                // It changes rarely, so no room is kept for a second digit that would look like a wide edge.
+                f.text(&st.stash.items.len().to_string(), 13.0, 600, c.text);
+            }
+        }
         Island::Wallpaper => {
             f.x = 5.0;
             f.add(74.0, |ui, r| {
@@ -436,7 +521,7 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
         }
         _ => {}
     }
-    f.gap(14.0);
+    f.gap(SIDE);
 }
 
 /// Seconds since 1970 in UTC; the state keeps local time.
@@ -474,7 +559,7 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
             s.tip = Some(name.clone());
             s.drag = Some(t.id.clone());
             s.pic = s.drag.clone();
-            let icon = rect(r.cx() - icon / 2.0, r.cy() - icon / 2.0 - 1.0, icon, icon);
+            let icon = rect(r.cx() - icon / 2.0, r.cy() - icon / 2.0, icon, icon);
             let key = st.cfg.bar.icons.get(&t.id).unwrap_or(&t.id);
             let draw = match ui.st.icon(key) {
                 Some(b) => Drawn::Icon(b, 1.0),
@@ -482,6 +567,7 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
             };
             ui.out.sprites.push(Sprite { key: t.id.clone(), r: icon, draw, magnify: true });
             if !t.windows.is_empty() {
+                // Halfway between an icon of the usual size and the edge.
                 let w = if on {
                     16.0
                 } else if t.windows.len() > 1 {
@@ -496,7 +582,7 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
                 } else {
                     c.faint
                 };
-                ui.out.sprites.push(Sprite { key: format!("dot:{}", t.id), r: rect(r.cx() - w / 2.0, r.bottom() - 6.0, w, 3.4), draw: Drawn::Dot(col), magnify: false });
+                ui.out.sprites.push(Sprite { key: format!("dot:{}", t.id), r: rect(r.cx() - w / 2.0, r.bottom() - 5.0, w, 3.0), draw: Drawn::Dot(col), magnify: false });
             }
         });
     }
@@ -554,7 +640,7 @@ fn pill(f: &mut Flow, st: &State) {
             f.add(8.0, |ui, r| ui.p.circle(r.cx(), r.cy(), 3.5, c.accent));
             f.gap(9.0);
             f.text(&greeting(st), 13.5, 600, c.text);
-            f.gap(20.0);
+            f.gap(18.0);
         }
         Pill::Agents => {
             let list = st.busy_agents();

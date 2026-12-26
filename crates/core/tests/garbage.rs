@@ -91,6 +91,9 @@ fn plan_limits() {
     feed(&[r#"{"rate_limits":{"five_hour":{"used_percentage":58.2,"resets_at":1782300000},"seven_day":{"used_percentage":34,"resets_at":1782900000}},"model":{"display_name":"x"}}"#], |t| {
         usage::claude(t, 1_782_290_000).into_iter().for_each(look)
     });
+    feed(&[r#"{"result":"Current session: 10% used · 3h 2m of 5h · resets Dec 26, 9:20pm (Europe/Warsaw)\nCurrent week (Opus): 12% used · resets 10am"}"#], |t| {
+        usage::claude_usage(t, 1_782_290_000, &|t| t + 7200).into_iter().for_each(look)
+    });
     feed(
         &[
             r#"{"displayName":"Work","driver":"cursor","instanceId":"cursor_work","enabled":true,"usageLimits":{"checkedAt":"2026-12-24T21:05:33.309Z","windows":[{"label":"Overall","usedPercent":66.6,"resetsAt":"2027-01-16T12:10:54.000Z","windowDurationMins":44640}],"resetCredits":{"availableCount":1}}}"#,

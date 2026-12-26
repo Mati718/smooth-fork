@@ -75,8 +75,17 @@ impl Color {
 /// The hue covering the most of an image, weighted towards colours that read as colours.
 /// `None` for a grey image.
 pub fn accent(rgba: &[u8]) -> Option<Color> {
+    dominant(rgba).map(|c| vivid(c.0))
+}
+/// The shade that hue really has in the image: the plain mean of its pixels, as dull or dark as they are.
+pub fn shade(rgba: &[u8]) -> Option<Color> {
+    dominant(rgba).map(|c| c.1)
+}
+/// The dominant colour, leaning towards its strongest pixels, and as it is on average.
+fn dominant(rgba: &[u8]) -> Option<(Color, Color)> {
     let mut w = [0f32; 36];
     let mut sum = [(0f32, 0f32, 0f32); 36];
+    let mut plain = [(0f32, 0f32, 0f32, 0f32); 36];
     let mut n = 0f32;
     for p in rgba.as_chunks::<4>().0.iter().filter(|p| p[3] > 128) {
         let c = Color { r: p[0] as f32 / 255.0, g: p[1] as f32 / 255.0, b: p[2] as f32 / 255.0, a: 1.0 };
@@ -91,6 +100,8 @@ pub fn accent(rgba: &[u8]) -> Option<Color> {
         sum[i].0 += c.r * k;
         sum[i].1 += c.g * k;
         sum[i].2 += c.b * k;
+        let q = &mut plain[i];
+        *q = (q.0 + c.r, q.1 + c.g, q.2 + c.b, q.3 + 1.0);
     }
     let smooth = |i: usize| w[i] + 0.6 * (w[(i + 1) % 36] + w[(i + 35) % 36]);
     let i = (0..36).max_by(|&a, &b| smooth(a).total_cmp(&smooth(b)))?;
@@ -98,7 +109,10 @@ pub fn accent(rgba: &[u8]) -> Option<Color> {
         return None;
     }
     let c = Color { r: sum[i].0 / w[i], g: sum[i].1 / w[i], b: sum[i].2 / w[i], a: 1.0 };
-    Some(vivid(c))
+    // The neighbours belong to it too, or a hue on the border of two would lose half of its pixels.
+    let near = [(i + 35) % 36, i, (i + 1) % 36].map(|i| plain[i]);
+    let all = near.iter().fold((0.0, 0.0, 0.0, 0.0), |a, q| (a.0 + q.0, a.1 + q.1, a.2 + q.2, a.3 + q.3));
+    Some((c, Color { r: all.0 / all.3, g: all.1 / all.3, b: all.2 / all.3, a: 1.0 }))
 }
 
 /// Same hue, in the range where it works as an accent on dark and light glass.
@@ -116,6 +130,25 @@ pub fn readable(mut out: Color) -> Color {
         out = out.mix(Color::WHITE, 0.08);
     }
     out
+}
+
+/// Same colour, only as much lighter or darker as it takes to be seen on dark or light glass.
+pub fn on_glass(mut c: Color, dark: bool) -> Color {
+    if dark {
+        return readable(c);
+    }
+    while c.contrast(Color::WHITE) < 3.2 {
+        c = c.mix(Color::BLACK, 0.06);
+    }
+    c
+}
+/// Three shades that go together and can still be told apart, made from one colour.
+pub fn trio(c: Color, dark: bool) -> [Color; 3] {
+    let (h, s, _) = c.hsl();
+    // A grey one stays grey.
+    let s = if s < 0.08 { s } else { s.clamp(0.5, 0.85) };
+    let light = if dark { [0.60, 0.76, 0.68] } else { [0.42, 0.30, 0.50] };
+    [(0.0, light[0]), (32.0, light[1]), (-32.0, light[2])].map(|(turn, l)| on_glass(Color::from_hsl(h + turn, s, l), dark))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -203,6 +236,24 @@ impl Palette {
             }
         }
     }
+    /// The same with coloured glass: `amount` 0 changes nothing, 1 is as much colour as the text on it allows.
+    pub fn tinted(mut self, c: Color, amount: f32) -> Self {
+        let text = self.text;
+        let dye = |base: Color| {
+            let plain = base.alpha(1.0);
+            let mut out = plain.mix(c.alpha(1.0), amount.clamp(0.0, 1.0));
+            for _ in 0..60 {
+                if text.contrast(out) >= 7.0 {
+                    break;
+                }
+                out = out.mix(plain, 0.08);
+            }
+            out.alpha(base.a)
+        };
+        self.tint = (dye(self.tint.0), dye(self.tint.1));
+        self.solid = dye(self.solid);
+        self
+    }
 }
 
 #[cfg(test)]
@@ -232,6 +283,52 @@ mod tests {
         assert!(!(20.0..=330.0).contains(&h), "{h}");
         assert_eq!(accent(&img(0x404040, 100)), None);
         assert_eq!(accent(&[]), None);
+    }
+    #[test]
+    fn a_trio_can_be_told_apart_on_any_glass() {
+        for h in (0..360).step_by(15) {
+            for dark in [true, false] {
+                let glass = if dark { rgb(0x131318) } else { Color::WHITE };
+                let t = trio(Color::from_hsl(h as f32, 0.7, 0.6), dark);
+                for (i, a) in t.iter().enumerate() {
+                    assert!(a.contrast(glass) >= 3.0, "hue {h} dark {dark}");
+                    for b in &t[i + 1..] {
+                        let far = (a.r - b.r).abs() + (a.g - b.g).abs() + (a.b - b.b).abs();
+                        assert!(far > 0.15, "hue {h} dark {dark}: {} {}", a.hex(), b.hex());
+                    }
+                }
+            }
+        }
+        assert!(trio(rgb(0x808080), true).iter().all(|c| c.hsl().1 < 0.1), "grey stays grey");
+    }
+    #[test]
+    fn the_shade_of_an_image_is_not_made_stronger() {
+        let img = |hex: u32, n: usize| [(hex >> 16) as u8, (hex >> 8) as u8, hex as u8, 255].repeat(n);
+        for hex in [0x5a4a42, 0x203a5c, 0x8fa68c, 0xd05070] {
+            let mut px = img(hex, 500);
+            px.extend(img(0x808080, 200));
+            assert_eq!(shade(&px).unwrap().hex(), rgb(hex).hex());
+        }
+        assert!(accent(&img(0x5a4a42, 100)).unwrap().hsl().1 > 0.5, "the accent stays lively");
+        assert_eq!((shade(&img(0x404040, 100)), shade(&[])), (None, None));
+    }
+    #[test]
+    fn coloured_glass_keeps_its_text_readable() {
+        for dark in [true, false] {
+            let p = Palette::new(dark, rgb(0x7aa2f7), 0.6);
+            assert_eq!(p.tinted(rgb(0xff0000), 0.0).tint, p.tint);
+            for c in [0xff0000, 0xffff00, 0x00ff00, 0x0000ff, 0xffffff, 0x000000, 0x7f7f7f] {
+                for amount in [0.2, 0.5, 1.0, 9.0] {
+                    let q = p.tinted(rgb(c), amount);
+                    for glass in [q.tint.0, q.tint.1, q.solid] {
+                        assert!(q.text.contrast(glass) >= 6.9, "{c:06x} {amount} dark {dark}: {}", q.text.contrast(glass));
+                    }
+                    assert_eq!((q.tint.0.a, q.tint.1.a), (p.tint.0.a, p.tint.1.a), "as clear as before");
+                }
+            }
+            let (red, blue) = (p.tinted(rgb(0xe04040), 0.5).tint.0, p.tinted(rgb(0x4040e0), 0.5).tint.0);
+            assert!(red.r > red.b && blue.b > blue.r);
+        }
     }
     #[test]
     fn text_is_readable_on_every_accent() {

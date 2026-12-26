@@ -12,6 +12,7 @@ const ROW: f32 = 50.0;
 /// The card next to the results: its picture, names and button, and a line for everything else that can be done.
 const CARD: f32 = 198.0;
 const LINE: f32 = 34.0;
+const FOOT: f32 = 34.0;
 
 /// What is pinned in Start: the user's choice, or else the taskbar's pins.
 pub fn pinned(st: &State) -> Vec<String> {
@@ -44,7 +45,7 @@ pub fn size(st: &State, ctx: Ctx) -> (f32, f32) {
     // Pins, recent files and the beginning of all apps, so that it is clear there is more below.
     let apps = if listed(st).is_empty() { 0.0 } else { 34.0 + 2.4 * TILE };
     let list = 30.0 + pins * TILE + if recent > 0.0 { 34.0 + recent * 48.0 } else { 0.0 } + apps;
-    (640.0, (PAD + 48.0 + 12.0 + list + 10.0 + 40.0 + PAD).min(ctx.h - 24.0))
+    (640.0, (PAD + 48.0 + 12.0 + list + 10.0 + FOOT + PAD).min(ctx.h - 24.0))
 }
 
 pub fn draw(ui: &mut Ui) {
@@ -56,7 +57,7 @@ pub fn draw(ui: &mut Ui) {
     if searching(st) {
         return results(ui, a);
     }
-    let mut foot = a.cut_bottom(40.0);
+    let mut foot = a.cut_bottom(FOOT);
     a.cut_bottom(10.0);
     let list = 30.0
         + pinned(st).len().div_ceil(COLS).max(1) as f32 * TILE
@@ -72,6 +73,8 @@ pub fn draw(ui: &mut Ui) {
     ui.center(&initial, pic, 13.5, 600, c.on_accent);
     ui.text(name, rect(pic.right() + 10.0, me.y, me.w - 40.0, me.h), 13.0, 600, c.text);
     ui.spot(me.inset(-4.0, 1.0), tr("Account settings"), 16.0, Act::Url("ms-settings:yourinfo".into()));
+    // The signs end where the search field does, not the room around them.
+    foot.w += 9.0;
     for (gl, l, act) in [
         // Behind a menu, so that no single click turns the computer off.
         (g::POWER, tr("Power"), Act::Open(What::Menu(Menu::Power))),
@@ -150,7 +153,7 @@ fn results(ui: &mut Ui, mut a: Rect) {
     }
     a.cut_bottom(12.0);
     let mut side = a.cut_right(a.w * 0.4);
-    a.cut_right(14.0);
+    a.cut_right(12.0);
     if st.results.is_empty() {
         ui.empty(a, g::SEARCH, tr("Nothing found"), st.draft(Field::Search));
         return;

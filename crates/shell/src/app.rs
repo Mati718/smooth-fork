@@ -4,14 +4,14 @@ use crate::icons::FACE;
 use crate::jobs::{self, Link, Loader, Msg};
 use crate::overlay::{in_the_middle, Overlay, Panel, Scene, Shown, Side, Slot};
 use crate::state::*;
-use crate::surface::{Place, Poke, LEAP};
+use crate::surface::{Place, Poke, LEAP, STEP};
 use crate::update::Answer;
 use crate::views::topic;
 use crate::win::{self, Call, Ev};
 use smooth_compose::{Bitmap, Gfx};
 use smooth_core::agents::{Agent, Phase};
-use smooth_core::color::{Color, Palette};
-use smooth_core::config::{Agents, Config, Edge, Glass, Hide, Island, Lang, MotionSpeed, MotionStyle, Seat, Theme};
+use smooth_core::color::Color;
+use smooth_core::config::{Agents, Config, Edge, Glass, Hide, Island, Lang, Minimise, MotionSpeed, MotionStyle, Seat, Theme};
 use smooth_core::edit::TextBox;
 use smooth_core::i18n::tr;
 use smooth_core::release::{Memory, News, Version};
@@ -61,6 +61,10 @@ pub enum Tick {
     Haul,
     /// Icons of what is being started hop again.
     Hop,
+    /// A window that was minimised has reached its icon.
+    Catch,
+    /// Pictures of windows run into the bar or out of it.
+    Drained,
     Switcher,
     Apps,
     Files,
@@ -98,6 +102,8 @@ const GIVE_BACK: u32 = 3;
 const CODE: Duration = Duration::from_secs(45);
 /// How often to look for a new version, in milliseconds.
 const LOOK: u64 = 6 * 60 * 60_000;
+/// How long Windows takes to fold a window up into its icon, in milliseconds.
+pub const FLIGHT: u64 = 230;
 
 /// What must be written to disk.
 #[derive(Default)]
@@ -201,6 +207,10 @@ pub struct App {
     pub tray_click: Option<(usize, Instant)>,
     /// Apps being started, how many windows each had before, and how many hops are left.
     starting: Vec<(String, usize, u32)>,
+    /// Apps with a window on its way into their icon.
+    catching: Vec<String>,
+    /// The icon that hopped last.
+    hopped: Option<(String, Instant)>,
     pub switch_all: Vec<isize>,
     // What was copied; see `clips`.
     pub pasting: Option<crate::clips::Pasting>,
@@ -298,6 +308,8 @@ impl App {
             failed: 0,
             tray_click: None,
             starting: vec![],
+            catching: vec![],
+            hopped: None,
             switch_all: vec![],
             pasting: None,
             flight: None,
@@ -451,7 +463,51 @@ impl App {
         }
         self.check_focus();
         self.demand();
+        self.publish_landings();
         crate::uia::publish(self);
+    }
+    /// Tell where each window folds up to: the icon of its app on the bar of its own screen.
+    fn publish_landings(&self) {
+        let on = |m: isize| self.screens.iter().find(|s| s.m.id == m).or(self.screens.first());
+        let windows = self.st.wins.iter().filter_map(|w| Some((w.hwnd, on(w.monitor)?.landing(self.st.owner.get(&w.hwnd).map(|o| o.as_str()))?)));
+        win::landings(win::Landings { windows: windows.collect(), other: self.screens.first().and_then(|s| s.landing(None)) });
+        // Not in a game, nor on a screen that something fills: there the graphics card has better things to do.
+        let on = self.st.cfg.look.minimise == Minimise::Drain && self.visible && !self.game && !self.motion.reduced;
+        let places = self.screens.iter().filter(|s| on && s.side == Side::Here && !self.covered.contains(&s.m.id));
+        let places = places.map(|s| crate::drain::Place { m: s.m.clone(), host: s.drains.clone(), floor: s.floors.clone(), ours: [s.show, s.input] }).collect();
+        let known: Vec<isize> = self.st.wins.iter().map(|w| w.hwnd).collect();
+        crate::drain::keep(&self.gfx, places, self.st.cfg.bar.edge == Edge::Top, &known);
+    }
+    /// The icon of an app feels a window arrive, once that is there.
+    pub fn catch(&mut self, id: &str, after: u64) {
+        if !self.catching.iter().any(|c| c == id) {
+            self.catching.push(id.into());
+        }
+        // The last one to say knows best how long it takes.
+        self.cancel(Tick::Catch);
+        self.after(Tick::Catch, after);
+    }
+    fn fold(&mut self, h: isize, drained: Option<u64>) {
+        if drained.is_some() {
+            self.drained();
+        }
+        if let Some(id) = self.st.owner.get(&h).cloned() {
+            self.catch(&id, drained.map_or(FLIGHT, |t| t - 50));
+        }
+    }
+    /// See to the windows on their way into the bar or out of it, for as long as there are any.
+    fn drained(&mut self) {
+        if let Some(ms) = crate::drain::step() {
+            self.after(Tick::Drained, ms);
+        }
+    }
+    fn unfold(&mut self, h: isize) {
+        self.drained();
+        let Some(id) = self.st.owner.get(&h).cloned() else { return };
+        // A click on the icon has made it hop already.
+        if !self.hopped.as_ref().is_some_and(|(o, t)| *o == id && t.elapsed() < Duration::from_millis(500)) {
+            self.poke(&id, Poke::Hop(STEP));
+        }
     }
 
     /// Start and stop whatever costs something, depending on what is on show.
@@ -461,7 +517,7 @@ impl App {
             Some(What::Widget(i)) => Some(*i),
             _ => None,
         };
-        let measured = |i: &Island| matches!(i, Island::Memory | Island::Cpu | Island::Disk | Island::Network);
+        let measured = |i: &Island| matches!(i, Island::System | Island::Memory | Island::Cpu | Island::Disk | Island::Network);
         let stats = widget.is_some_and(|i| measured(&i)) || bar && self.st.cfg.bar.order.iter().any(measured);
         if stats && !self.waiting(Tick::Stats) {
             // Real numbers as soon as possible: the processor's load needs two looks.
@@ -479,13 +535,13 @@ impl App {
             self.cancel(Tick::Stats);
         }
         // The second hand: a running timer, or a song that is being looked at.
-        let home = self.shown.panel.as_ref().is_some_and(|p| p.what == What::Home);
+        let music = self.shown.panel.as_ref().is_some_and(|p| p.what == What::Music);
         let playing = self.st.track.as_ref().is_some_and(|t| t.playing);
         let running = self.st.timer.as_ref().filter(|t| t.paused.is_none()).map(|t| t.left());
         if let Some(left) = running {
             let ms = left.subsec_millis() as u64 + 2;
             self.after(Tick::Second, if ms > 990 || left.is_zero() { 1 } else { ms });
-        } else if home && playing {
+        } else if music && playing {
             self.after(Tick::Second, 1000);
         }
         // When does what the pill shows run out?
@@ -522,12 +578,13 @@ impl App {
                 if self.st.timer.as_ref().is_some_and(|t| t.paused.is_none() && t.left().is_zero()) {
                     self.timer_done();
                 }
-                self.dirty |= topic::TIMER | if self.shown.panel.as_ref().is_some_and(|p| p.what == What::Home) { topic::MEDIA } else { 0 };
+                self.dirty |= topic::TIMER | if self.shown.panel.as_ref().is_some_and(|p| p.what == What::Music) { topic::MEDIA } else { 0 };
             }
             Tick::Stats => {
                 let top = match self.shown.panel.as_ref().map(|p| &p.what) {
                     Some(What::Widget(Island::Memory)) => Some(true),
                     Some(What::Widget(Island::Cpu)) => Some(false),
+                    Some(What::Widget(Island::System)) => Some(self.st.top_by_memory),
                     _ => None,
                 };
                 let _ = self.to.stats.send(top);
@@ -566,7 +623,10 @@ impl App {
                 self.look_around();
                 self.after(Tick::Look, 2000);
             }
-            Tick::Cover => taskbar::cover(),
+            Tick::Cover => {
+                taskbar::cover();
+                win::listen_again(self.host);
+            }
             Tick::Tip => self.show_tip(),
             Tick::Unhover => {
                 if self.soft {
@@ -580,6 +640,15 @@ impl App {
                 }
             }
             Tick::Hop => self.hop(),
+            Tick::Drained => self.drained(),
+            Tick::Catch => {
+                for id in std::mem::take(&mut self.catching) {
+                    self.poke(&id, Poke::Catch);
+                    for s in self.screens.iter_mut().filter(|s| s.side == Side::Here) {
+                        let _ = s.with(&self.st, self.motion, Slot::Bar(Island::Apps), |cx, s| s.page.shine(cx, &id));
+                    }
+                }
+            }
             Tick::Switcher => self.open_switcher(),
             Tick::Apps => {
                 self.apps_at = None;
@@ -642,7 +711,7 @@ impl App {
                 self.dirty |= topic::APPS | topic::PILL;
             }
             Tick::Update => {
-                if self.st.cfg.general.updates && !self.st.update.busy() {
+                if smooth_core::release::UPDATES && self.st.cfg.general.updates && !self.st.update.busy() {
                     crate::update::look(&self.link);
                     self.after(Tick::Update, LOOK);
                 }
@@ -685,6 +754,8 @@ impl App {
                 }
             }
             Ev::Shell(code, h) => self.shell(code, h),
+            Ev::Fold(h, drained) => self.fold(h, drained),
+            Ev::Unfold(h) => self.unfold(h),
             Ev::Clipboard => {
                 if self.st.cfg.feeds.clipboard {
                     let _ = self.to.clips.send(());
@@ -792,6 +863,9 @@ impl App {
     }
     /// Let the icon of an app feel something, wherever it can be seen.
     pub fn poke(&mut self, id: &str, p: Poke) {
+        if matches!(p, Poke::Hop(_)) {
+            self.hopped = Some((id.into(), Instant::now()));
+        }
         for s in self.screens.iter_mut().filter(|s| s.side == Side::Here) {
             let _ = s.with(&self.st, self.motion, Slot::Bar(Island::Apps), |cx, s| s.page.poke(cx, id, p));
         }
@@ -843,7 +917,19 @@ impl App {
         match m {
             Msg::Key(k) => self.key(k),
             Msg::Players(players) => {
-                st.players = players;
+                let was = std::mem::replace(&mut st.players, players);
+                if st.cfg.home.one_player {
+                    fn plain(v: &[media::Player]) -> Vec<smooth_core::players::Player<'_>> {
+                        v.iter().map(|p| smooth_core::players::Player { app: &p.app, title: &p.title, playing: p.playing }).collect()
+                    }
+                    if let Some(i) = smooth_core::players::started(&plain(&was), &plain(&st.players)) {
+                        for (_, p) in st.players.iter().enumerate().filter(|(n, p)| *n != i && p.playing) {
+                            let _ = self.to.media.send(media::Cmd::Preview(p.key, media::Button::Pause));
+                        }
+                        // What starts is what one wants to see.
+                        let _ = self.to.media.send(media::Cmd::Follow(st.players[i].key));
+                    }
+                }
                 self.dirty |= topic::PLAYERS;
             }
             Msg::Track(t) => {
@@ -1043,12 +1129,13 @@ impl App {
                     self.agents(now);
                 }
             }
-            Msg::Wallpaper(small, accent, blurred) => {
+            Msg::Wallpaper(small, accent, shade, blurred) => {
                 st.wallpaper = Some(Bitmap::new(small.w, small.h, small.bgra));
                 self.walls = blurred.into_iter().map(|(id, p)| (id, Bitmap::new(p.w, p.h, p.bgra))).collect();
+                let was = (st.accent, std::mem::replace(&mut st.wall_colour, shade));
                 let accent = accent.unwrap_or(smooth_core::color::rgb(0x7aa2f7));
                 let glass = !self.walls.is_empty();
-                if accent != st.accent || glass {
+                if was != (accent, st.wall_colour) || glass {
                     st.accent = accent;
                     self.look();
                     self.restyle();
@@ -1095,7 +1182,7 @@ impl App {
             },
             reduced: !sys.animations,
         };
-        self.st.pal = Palette::new(dark, accent, cfg.look.tint);
+        self.st.pal = cfg.look.palette(dark, accent, self.st.wall_colour);
     }
     /// Without transparency in Windows there is nothing to blur.
     fn solid(&self) -> bool {
@@ -1474,14 +1561,15 @@ impl App {
         });
         let island = match &what {
             What::Widget(i) => *i,
-            What::Weather | What::Quick(_) => Island::Status,
+            What::Weather | What::Quick(_) | What::Home => Island::Status,
             What::Start if self.st.cfg.bar.floating_panels => Island::Apps,
             What::Windows(_) => Island::Apps,
+            What::Clips => Island::Clipboard,
             _ => Island::Pill,
         };
         let from = from.or_else(|| {
             let s = self.screen(monitor)?;
-            if !self.st.cfg.bar.floating_panels || crate::overlay::panel_owner(&what).is_none() {
+            if !self.st.cfg.bar.floating_panels || crate::overlay::panel_owner(&self.st, &what).is_none() {
                 return s.island(island).or_else(|| s.island(Island::Pill));
             }
             // Keyboard shortcuts and deeper Quick settings pages use the same button as a click.
@@ -1566,13 +1654,13 @@ impl App {
                 self.st.screen_day = 0;
                 self.screen_time();
             }
-            What::Widget(Island::Memory | Island::Cpu | Island::Disk | Island::Network) => {
+            What::Widget(Island::System | Island::Memory | Island::Cpu | Island::Disk | Island::Network) => {
                 self.st.top.clear();
                 self.later(Tick::Stats, 0);
             }
             What::Settings(_) => {
                 let c = &self.st.cfg;
-                for (f, t) in [(Field::Name, &c.general.name), (Field::Font, &c.look.font), (Field::Github, &c.feeds.github)] {
+                for (f, t) in [(Field::Name, c.general.name.as_str()), (Field::Font, &c.look.font), (Field::TintColour, c.look.own_tint()), (Field::Github, &c.feeds.github)] {
                     self.st.drafts.insert(f, TextBox::new(t));
                 }
                 self.st.autostart = crate::install::autostart();
@@ -1863,7 +1951,7 @@ impl App {
         }
     }
     pub fn look_for_update(&mut self) {
-        if !self.st.update.busy() {
+        if smooth_core::release::UPDATES && !self.st.update.busy() {
             self.st.update.stage = Stage::Looking;
             self.dirty |= topic::UPDATE;
             crate::update::look(&self.link);
@@ -1929,6 +2017,9 @@ impl App {
         }
         self.unsaved.config = true;
         self.after(Tick::Save, 400);
+        if was.look.tint_colour != now.look.tint_colour {
+            self.st.drafts.insert(Field::TintColour, TextBox::new(now.look.own_tint()));
+        }
         if was.look != now.look || was.general.language != now.general.language {
             if was.look.font != now.look.font {
                 self.gfx.shared.set_family(&now.look.font);

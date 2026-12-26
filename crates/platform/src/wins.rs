@@ -126,19 +126,23 @@ fn owner_of(h: HWND) -> Owner {
     }
 }
 
+/// All there are, front to back.
+fn windows() -> Vec<HWND> {
+    unsafe extern "system" fn add(h: HWND, l: LPARAM) -> BOOL {
+        unsafe { (*(l.0 as *mut Vec<HWND>)).push(h) };
+        true.into()
+    }
+    let mut all: Vec<HWND> = Vec::with_capacity(256);
+    unsafe {
+        let _ = EnumWindows(Some(add), LPARAM(&mut all as *mut _ as isize));
+    }
+    all
+}
 impl Lister {
     /// Front to back.
     pub fn list(&self) -> Vec<Win> {
-        unsafe extern "system" fn add(h: HWND, l: LPARAM) -> BOOL {
-            unsafe { (*(l.0 as *mut Vec<HWND>)).push(h) };
-            true.into()
-        }
-        let mut all: Vec<HWND> = Vec::with_capacity(256);
-        unsafe {
-            let _ = EnumWindows(Some(add), LPARAM(&mut all as *mut _ as isize));
-        }
         let mut owners = self.owners.borrow_mut();
-        let out: Vec<Win> = all
+        let out: Vec<Win> = windows()
             .into_iter()
             .filter(|h| on_taskbar(*h))
             .filter_map(|h| {
@@ -380,6 +384,107 @@ pub fn fullscreen(h: isize) -> Option<isize> {
         }
         let style = WINDOW_STYLE(GetWindowLongW(w, GWL_STYLE) as u32);
         is_fullscreen_window(&class(w), style, IsZoomed(w).as_bool(), r, i.rcMonitor).then_some(m.0 as isize)
+    }
+}
+/// Where a window is while it is open, for when that can no longer be asked.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Stand {
+    /// What is to be seen of it: left, top, right, bottom.
+    seen: [i32; 4],
+    normal: [i32; 4],
+    maximized: bool,
+    /// It stays on top of the others, and can lie over us.
+    pub top: bool,
+}
+fn four(r: RECT) -> [i32; 4] {
+    [r.left, r.top, r.right, r.bottom]
+}
+fn placement(h: isize) -> Option<WINDOWPLACEMENT> {
+    let mut p = WINDOWPLACEMENT { length: size_of::<WINDOWPLACEMENT>() as u32, ..Default::default() };
+    unsafe { GetWindowPlacement(hwnd(h), &mut p).ok()? };
+    Some(p)
+}
+pub fn stand(h: isize) -> Option<Stand> {
+    unsafe {
+        let w = hwnd(h);
+        if IsIconic(w).as_bool() {
+            return None;
+        }
+        let mut q = RECT::default();
+        DwmGetWindowAttribute(w, DWMWA_EXTENDED_FRAME_BOUNDS, &mut q as *mut _ as _, size_of::<RECT>() as u32).ok()?;
+        Some(Stand { seen: four(q), normal: four(placement(h)?.rcNormalPosition), maximized: IsZoomed(w).as_bool(), top: GetWindowLongW(w, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST.0 != 0 })
+    }
+}
+/// Those of these windows that are open, front to back.
+pub fn pile(of: &[isize]) -> Vec<(isize, Stand)> {
+    windows().into_iter().map(id).filter(|h| of.contains(h)).filter_map(|h| Some((h, stand(h)?))).collect()
+}
+/// A window as it looks itself, no matter what lies over it: this part of the desktop (left, top, right, bottom).
+/// Waits for the program. Also whether there is anything on it: one that has only just come back may be bare yet.
+pub fn picture(h: isize, [l, t, r, b]: [i32; 4]) -> Option<(crate::image::Pixels, bool)> {
+    use windows::Win32::Storage::Xps::{PrintWindow, PRINT_WINDOW_FLAGS};
+    /// Also what the graphics card draws for it.
+    const FULL: PRINT_WINDOW_FLAGS = PRINT_WINDOW_FLAGS(2);
+    unsafe {
+        let mut q = RECT::default();
+        GetWindowRect(hwnd(h), &mut q).ok()?;
+        let (w, all) = (q.right - q.left, q.bottom - q.top);
+        if l < q.left || t < q.top || r > q.right || b > q.bottom || l >= r || t >= b || IsIconic(hwnd(h)).as_bool() {
+            return None;
+        }
+        let bi = BITMAPINFO {
+            bmiHeader: BITMAPINFOHEADER { biSize: size_of::<BITMAPINFOHEADER>() as u32, biWidth: w, biHeight: -all, biPlanes: 1, biBitCount: 32, ..Default::default() },
+            ..Default::default()
+        };
+        let dc = CreateCompatibleDC(None);
+        let mut bits = std::ptr::null_mut();
+        let out = CreateDIBSection(Some(dc), &bi, DIB_RGB_COLORS, &mut bits, None, 0).ok().and_then(|bmp| {
+            let old = SelectObject(dc, bmp.into());
+            let done = PrintWindow(hwnd(h), dc, FULL).as_bool() && GdiFlush().as_bool();
+            let out = done.then(|| {
+                let mut bgra = Vec::with_capacity(((r - l) * (b - t) * 4) as usize);
+                for y in t - q.top..b - q.top {
+                    bgra.extend_from_slice(std::slice::from_raw_parts((bits as *const u8).add(((y * w + l - q.left) * 4) as usize), ((r - l) * 4) as usize));
+                }
+                bgra
+            });
+            SelectObject(dc, old);
+            let _ = DeleteObject(bmp.into());
+            out
+        });
+        let _ = DeleteDC(dc);
+        let mut bgra = out?;
+        // One colour all over but for the frame.
+        let (mut all, mut seen) = (0, HashMap::new());
+        for p in bgra.as_chunks::<4>().0.iter().step_by(97) {
+            all += 1;
+            *seen.entry([p[0], p[1], p[2]]).or_insert(0) += 1;
+        }
+        let drawn = seen.into_values().max().unwrap_or(0) * 1000 < all * 985;
+        bgra.iter_mut().skip(3).step_by(4).for_each(|a| *a = 255);
+        Some((crate::image::Pixels { w: (r - l) as u32, h: (b - t) as u32, bgra }, drawn))
+    }
+}
+pub fn maximized(h: isize) -> bool {
+    unsafe { IsZoomed(hwnd(h)).as_bool() }
+}
+pub fn minimized(h: isize) -> bool {
+    unsafe { IsIconic(hwnd(h)).as_bool() }
+}
+impl Stand {
+    pub fn seen(&self) -> [i32; 4] {
+        self.seen
+    }
+    /// Where a window that has just been minimised was a moment ago, and whether it was maximised. It can have moved
+    /// since; Windows still knows its normal place. `None` when it cannot be told.
+    pub fn before(&self, h: isize) -> Option<([i32; 4], bool)> {
+        let p = placement(h)?;
+        let was = p.flags.contains(WPF_RESTORETOMAXIMIZED);
+        if was != self.maximized {
+            return None;
+        }
+        let now = four(p.rcNormalPosition);
+        Some((if was { self.seen } else { std::array::from_fn(|i| self.seen[i] + now[i] - self.normal[i]) }, was))
     }
 }
 /// Does what is visible of a window reach into this part of a monitor (`left, top, right, bottom`)?

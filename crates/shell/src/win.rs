@@ -35,6 +35,10 @@ pub enum Ev {
     Active(isize, bool),
     /// The shell hook: code and window.
     Shell(u32, isize),
+    /// A window is about to come back out of its icon.
+    Unfold(isize),
+    /// A window is about to fold up into its icon; how many milliseconds it takes, if it runs down the drain.
+    Fold(isize, Option<u64>),
     Clipboard,
     Settings(u32),
     Display,
@@ -68,6 +72,54 @@ thread_local! {
     static CALLED: Cell<bool> = const { Cell::new(false) };
     static WATCHED: Cell<isize> = const { Cell::new(0) };
     static IDS: Cell<[u32; 3]> = const { Cell::new([0; 3]) };
+    static LANDINGS: RefCell<Landings> = RefCell::default();
+}
+
+/// Where windows go when they are minimised: left, top, right, bottom on the desktop.
+pub type Landing = [i16; 4];
+#[derive(Default)]
+pub struct Landings {
+    pub windows: std::collections::HashMap<isize, Landing>,
+    /// For those the bar does not know.
+    pub other: Option<Landing>,
+}
+/// Windows wants its answer at once, so it is kept ready here.
+pub fn landings(l: Landings) {
+    LANDINGS.set(l);
+}
+/// What Windows asks with. The documentation speaks of a `SHELLHOOKINFO` with four long numbers, but they are short.
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+struct MinRect {
+    window: isize,
+    at: Landing,
+}
+/// Windows asks where a window folds up to, and the last one to answer decides. Returns whether we did.
+unsafe fn min_rect(l: LPARAM) -> bool {
+    use windows::Win32::System::Diagnostics::Debug::{ReadProcessMemory, WriteProcessMemory};
+    use windows::Win32::System::Threading::GetCurrentProcess;
+    let (mut q, size) = (MinRect::default(), size_of::<MinRect>());
+    unsafe {
+        // Anybody can send this message with any number in it. Copying this way fails where a plain access would crash.
+        if ReadProcessMemory(GetCurrentProcess(), l.0 as _, &mut q as *mut _ as _, size, None).is_err() {
+            return false;
+        }
+        let icon = LANDINGS.with_borrow(|l| l.windows.get(&q.window).copied().or(l.other));
+        // By now the window already is what it is about to look like: minimised when it goes, and not when it comes back.
+        let away = IsIconic(hwnd(q.window)).as_bool();
+        let hidden = icon.and_then(|i| if away { crate::drain::start(q.window, i) } else { crate::drain::rise(q.window, i).map(|at| (at, 0)) });
+        push(if away { Ev::Fold(q.window, hidden.map(|h| h.1)) } else { Ev::Unfold(q.window) });
+        let Some(at) = hidden.map(|h| h.0).or(icon) else { return false };
+        q.at = at;
+        WriteProcessMemory(GetCurrentProcess(), l.0 as _, &q as *const _ as _, size, None).is_ok()
+    }
+}
+/// Be the last again after the taskbar of Windows has started anew.
+pub fn listen_again(host: isize) {
+    unsafe {
+        let _ = DeregisterShellHookWindow(hwnd(host));
+        let _ = RegisterShellHookWindow(hwnd(host));
+    }
 }
 
 pub const WAKE: u32 = WM_APP + 1;
@@ -206,6 +258,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
             }
             // ABN_FULLSCREENAPP and friends: look at the windows again.
             STRIP => push(Ev::Shell(4, 0)),
+            _ if m == shell && shell != 0 && w.0 as u32 == HSHELL_GETMINRECT => return LRESULT(min_rect(l) as isize),
             _ if m == shell && shell != 0 => push(Ev::Shell(w.0 as u32, l.0)),
             _ if m == explorer && explorer != 0 => push(Ev::Explorer),
             _ if m == call && call != 0 => push(Ev::Call(if w.0 == Call::Quit as usize { Call::Quit } else { Call::Show })),

@@ -24,7 +24,10 @@ use std::time::{Duration, Instant};
 #[derive(Clone, Debug, PartialEq)]
 pub enum What {
     Island(Island),
+    /// The day: timer, things kept, calendar. Opens from the clock.
     Home,
+    /// What is playing. Opens from the pill.
+    Music,
     Start,
     Code,
     /// What was copied, to choose from.
@@ -111,6 +114,7 @@ pub enum Field {
     Limits,
     Name,
     Font,
+    TintColour,
     Filter,
     /// The search in what was copied.
     Clips,
@@ -123,6 +127,7 @@ pub enum Slide {
     App(String),
     Seek,
     Tint,
+    TintAmount,
     IconSize,
 }
 
@@ -207,6 +212,8 @@ pub enum Act {
     TrayMenu(usize),
     Wallpaper(String),
     ScreenDay(i64),
+    /// What the list of programs goes by: memory, or the processor.
+    TopBy(bool),
     Url(String),
     Reveal(String),
     Copy(String),
@@ -338,6 +345,8 @@ pub struct State {
     pub pal: Palette,
     /// Taken from the wallpaper.
     pub accent: Color,
+    /// Its true shade, for the glass. `None` for a grey wallpaper or before it is known.
+    pub wall_colour: Option<Color>,
     /// Local time in seconds.
     pub now: i64,
     pub user: String,
@@ -374,6 +383,7 @@ pub struct State {
     pub cpu: VecDeque<f32>,
     pub traffic: VecDeque<(f32, f32)>,
     pub top: Vec<os::stats::Process>,
+    pub top_by_memory: bool,
 
     pub notes: Vec<os::notify::Note>,
     pub notes_denied: bool,
@@ -428,7 +438,8 @@ impl State {
         let accent = smooth_core::color::rgb(0x7aa2f7);
         let now = os::util::local_now();
         State {
-            pal: Palette::new(true, accent, cfg.look.tint),
+            pal: cfg.look.palette(true, accent, None),
+            wall_colour: None,
             cfg,
             look,
             accent,
@@ -463,6 +474,7 @@ impl State {
             cpu: Default::default(),
             traffic: Default::default(),
             top: vec![],
+            top_by_memory: false,
             notes: vec![],
             notes_denied: false,
             toast: None,
@@ -550,6 +562,11 @@ impl State {
         }
         self.names.get(id).cloned().unwrap_or_else(|| os::util::file_stem(id))
     }
+    /// The app on the bar a player belongs to, or what it calls itself.
+    pub fn player_app(&self, p: &os::media::Player) -> String {
+        let windows = self.wins.iter().filter_map(|w| Some((self.owner.get(&w.hwnd)?.as_str(), w.aumid.as_str(), w.exe.as_str())));
+        smooth_core::tasks::media_owner(&p.app, windows).unwrap_or(&p.app).to_string()
+    }
     pub fn app(&self, id: &str) -> Option<&os::apps::App> {
         self.apps.iter().find(|a| a.id == id)
     }
@@ -603,6 +620,15 @@ impl State {
             Pill::Media
         } else {
             Pill::Idle
+        }
+    }
+    /// What a click on the pill opens when it has nothing special to offer: what is playing, or the day.
+    pub fn pill_opens(&self) -> What {
+        let music = self.cfg.home.media && self.track.is_some() && matches!(self.pill(), Pill::Media | Pill::Volume | Pill::Timer);
+        if music {
+            What::Music
+        } else {
+            What::Home
         }
     }
     /// T3 Code, if it is installed.

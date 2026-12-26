@@ -31,6 +31,26 @@ pub struct Stats {
     pub down: f64,
     pub up: f64,
 }
+impl Disk {
+    /// How full it is, 0–1.
+    pub fn used(&self) -> f32 {
+        if self.total > 0 {
+            1.0 - self.free as f32 / self.total as f32
+        } else {
+            0.0
+        }
+    }
+}
+impl Stats {
+    /// How much of the memory is in use, 0–1.
+    pub fn memory(&self) -> f32 {
+        if self.mem_total > 0 {
+            self.mem_used as f32 / self.mem_total as f32
+        } else {
+            0.0
+        }
+    }
+}
 #[derive(Clone, Debug, PartialEq)]
 pub struct Process {
     pub exe: String,

@@ -12,8 +12,8 @@ written in Rust, drawn by the compositor that Windows itself uses. No browser en
 
 ## What it does
 
-**The bar** has one island per thing: apps, date and weather, memory, processor, disks, network, AI plan limits, GitHub
-activity, screen time, wallpaper. Drag islands and apps to reorder them. Icons grow under the pointer, windows show live
+**The bar** has one island per thing: apps, date and weather, the computer (processor, memory and disks in one, or each on its own), network, AI plan limits, GitHub
+activity, screen time, wallpaper. Drag islands and apps to reorder them. Minimised windows fold up into the icon of their app, which gives way as it catches them. *Settings → Appearance → Minimised windows* lets them be drawn in like water down a drain instead, and come back out the same way. Icons grow under the pointer, windows show live
 previews that can be dragged to where the window should go, a program that wants you turns amber. It appears on every
 screen, at the bottom or at the top, and always in the middle, whatever is on it. It can hide by itself, always or only
 while a window reaches it: touch the edge of the screen and it comes out from under the pointer, spreading to both
@@ -28,13 +28,15 @@ light up from the point of the click, islands rise to meet the pointer. There is
 three speeds.
 
 **The pill** in the middle shows what matters now: the music with a live sound wave, a running timer, the next event, a
-notification, a volume change, a microphone or camera in use, a login code to copy. Click it and it becomes the home panel:
+notification, a volume change, a microphone or camera in use, a login code to copy. Click it while something plays and it
+becomes the player, with seeking and the volume. When several apps have something to play, each has its own pause there, and a click chooses the one the pill follows. *Settings → Home panel → Only one plays at a time* lets a player that starts pause the others.
 
-- player with seeking, timer and focus mode;
-- stash: the last things you copied, and files you dropped on the pill, ready to be dragged out again into any program;
+**The clock** opens the calendar and planner:
+
+- timer and focus mode;
 - to-do list, notifications, calendar. “Dentist at 3 pm tomorrow” is enough to add an event.
 
-**What you copied** opens with <kbd>Win</kbd>+<kbd>V</kbd>: texts, links, colours, files, and pictures you can actually see.
+**What you copied** has an island of its own and opens with <kbd>Win</kbd>+<kbd>V</kbd> too. Files dropped on it or on the pill are kept there, ready to be dragged out again: texts, links, colours, files, and pictures you can actually see.
 Type to search, arrows to choose, and <kbd>Enter</kbd> puts it right where you were typing. What you use often can be kept for good.
 
 **A screenshot** flies into the pill and waits there for a few seconds. Drag it straight into a chat or a folder, or point at it for a
@@ -48,8 +50,8 @@ its file is, or uninstalls it.
 
 **Alt+Tab** shows live windows. Type to filter, press a number to jump, Delete to close.
 
-**AI plan limits** of all your accounts are one small mark on the bar, a ring for each that empties as the plan is used,
-quiet until little is left. A click shows how much of every limit is left, when it starts over, and whether it will last at
+**AI plan limits** of all your accounts are one small mark on the bar, a ring for each that fills as the plan is used,
+quiet until little is left. A click shows how much of every limit is used, when it starts over, and whether it will last at
 this pace. The numbers come from what other programs keep on your computer: [T3 Code](https://github.com/pingdotgg/t3code)
 (every account you use in it), Claude Code, Codex, or [any file or address of your own](#limits-from-anywhere).
 
@@ -148,7 +150,7 @@ else talks to the network only once you switch it on:
 | Weather | what you type to find your town, then its coordinates, to [Open-Meteo](https://open-meteo.com) |
 | GitHub activity | your public contributions page, once you enter a user name |
 | Calendars | the `.ics` addresses you add |
-| AI plan limits | the `https://` addresses you add, if any |
+| AI plan limits | Claude Code, if it is here, asks Anthropic with its own sign-in every few minutes (*Settings → AI limits → Claude*); and the `https://` addresses you add, if any |
 
 Login codes are found by looking at notifications on your computer, and stay there. The clipboard list, pictures included, is
 a folder on your computer and nothing else. It can be switched off, and leaves out what password managers mark as private. AI plan limits come from files T3 Code and Codex keep on your computer and from the

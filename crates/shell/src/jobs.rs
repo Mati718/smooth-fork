@@ -63,7 +63,7 @@ pub enum Msg {
     /// The threads of T3 Code, if they could be read.
     Agents(Option<Vec<Agent>>),
     /// A small picture of the desktop, its colour, and blurred ones for glass, by screen.
-    Wallpaper(Pixels, Option<Color>, Vec<(isize, Pixels)>),
+    Wallpaper(Pixels, Option<Color>, Option<Color>, Vec<(isize, Pixels)>),
     Wallpapers(Vec<String>),
     ChosenIcon(String, String),
     /// Colour under the pointer while picking; `true` when it was clicked.
@@ -360,6 +360,8 @@ fn age(p: &std::path::Path) -> Option<i64> {
 /// What the search for limits came upon.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Found {
+    /// Whether Claude Code told its limits; `None` when it is not on this PC or not to be asked.
+    pub claude: Option<bool>,
     /// Accounts T3 Code knows; `None` when it is not on this PC.
     pub t3: Option<usize>,
     /// Accounts in each source of one's own.
@@ -394,7 +396,12 @@ pub fn limits(link: &Link, cfg: &smooth_core::config::Ai) {
         // It reads all accounts together, so one that stayed behind was removed there.
         let newest = t3.iter().map(|p| p.seen).max().unwrap_or(0);
         t3.retain(|p| p.seen > newest - 86400);
-        let mut found = Found { t3: files.map(|_| t3.len()), own: vec![] };
+        let mut found = Found { claude: None, t3: files.map(|_| t3.len()), own: vec![] };
+        if cfg.claude {
+            let told = claude();
+            found.claude = told.as_ref().map(|t| t.fresh);
+            all.extend(told.and_then(|t| t.plan));
+        }
         if cfg.t3 {
             all.extend(t3);
         }
@@ -429,6 +436,57 @@ fn fetched(url: &str) -> String {
     kept.push((url.into(), Instant::now(), text.clone()));
     text
 }
+/// What Claude Code said about its limits.
+#[derive(Clone)]
+struct Told {
+    /// The last numbers there were. They stay when it does not answer, and the panel says how old they are.
+    plan: Option<Plan>,
+    /// Whether the last answer had numbers in it. It has none while nobody is signed in there.
+    fresh: bool,
+}
+/// Claude Code is a big program to start, so it is asked at most every five minutes. It is the one that
+/// signs in and asks; we only read its answer, which costs nothing of the plan.
+fn claude() -> Option<Told> {
+    static KEPT: Mutex<Option<(Instant, Told)>> = Mutex::new(None);
+    let mut kept = KEPT.lock().unwrap();
+    if let Some((at, told)) = &*kept {
+        if at.elapsed().as_secs() < 290 {
+            return Some(told.clone());
+        }
+    }
+    let exe = claude_exe()?;
+    let new = ask_claude(&exe).and_then(|t| usage::claude_usage(&t, os::util::now(), &to_local));
+    let told = Told { fresh: new.is_some(), plan: new.or_else(|| kept.take()?.1.plan) };
+    *kept = Some((Instant::now(), told.clone()));
+    Some(told)
+}
+/// The newest of those the desktop app keeps, or one that was installed by itself.
+fn claude_exe() -> Option<PathBuf> {
+    let list = |p: PathBuf| std::fs::read_dir(p).into_iter().flatten().flatten().map(|e| e.path());
+    let local = PathBuf::from(std::env::var_os("LOCALAPPDATA")?).join("Claude-Data");
+    let app = list(local).flat_map(|d| list(d.join("claude-code"))).flat_map(list).map(|d| d.join("claude.exe"));
+    let own = PathBuf::from(std::env::var_os("USERPROFILE")?).join(r".local\bin\claude.exe");
+    app.chain([own]).filter_map(|p| Some((age(&p)?, p))).max().map(|f| f.1)
+}
+fn ask_claude(exe: &std::path::Path) -> Option<String> {
+    use std::os::windows::process::CommandExt;
+    use std::process::{Command, Stdio};
+    let mut c = Command::new(exe);
+    c.args(["-p", "/usage", "--output-format", "json", "--no-session-persistence"]).current_dir(data_dir());
+    c.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).creation_flags(windows::Win32::System::Threading::CREATE_NO_WINDOW.0);
+    let mut p = c.spawn().ok()?;
+    let since = Instant::now();
+    // The answer is a few thousand letters, so it fits into the pipe while nobody reads.
+    while let Ok(None) = p.try_wait() {
+        if since.elapsed() > Duration::from_secs(20) {
+            let _ = p.kill();
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    let out = p.wait_with_output().ok()?;
+    out.status.success().then(|| String::from_utf8_lossy(&out.stdout).into_owned())
+}
 fn codex() -> Option<Plan> {
     use std::io::{Read, Seek, SeekFrom};
     let root = PathBuf::from(std::env::var_os("USERPROFILE")?).join(r".codex\sessions");
@@ -459,6 +517,7 @@ pub fn wallpaper(link: &Link, main: (i32, i32), screens: Vec<(isize, i32, i32, i
     thread("wallpaper", move || {
         let small = os::wallpaper::pixels(&os::wallpaper::current(main.0, main.1), 320, 180);
         let accent = smooth_core::color::accent(&small.rgba());
+        let shade = smooth_core::color::shade(&small.rgba());
         let blurred = screens
             .into_iter()
             .map(|(id, x, y, w, h)| {
@@ -467,7 +526,7 @@ pub fn wallpaper(link: &Link, main: (i32, i32), screens: Vec<(isize, i32, i32, i
                 (id, p)
             })
             .collect();
-        link.send(Msg::Wallpaper(small, accent, blurred));
+        link.send(Msg::Wallpaper(small, accent, shade, blurred));
     });
 }
 

@@ -1,5 +1,5 @@
-//! The pill's main panel: music, timer, things kept, the day.
-use super::bar::{greeting, music_color};
+//! What the pill and the clock open: the music, and the day with its timer, things kept and calendar.
+use super::bar::{greeting, music_color, volume_glyph};
 use crate::state::*;
 use crate::ui::*;
 use smooth_compose::Align;
@@ -7,6 +7,7 @@ use smooth_core::date::{clock, countdown, minutes};
 use smooth_core::i18n::{capital, long_date, month, tr, weekday_short};
 use smooth_core::stash::StashKind;
 use smooth_core::{rect, Rect};
+use smooth_platform::media::{Button, Cmd, Player};
 
 const W: f32 = 456.0;
 const PAD: f32 = 18.0;
@@ -14,10 +15,10 @@ const LIST: f32 = 186.0;
 
 fn tabs(st: &State) -> Vec<Tab> {
     let h = &st.cfg.home;
-    [(h.stash, Tab::Stash), (h.todo, Tab::Todo), (h.notifications, Tab::Notes)].into_iter().filter(|t| t.0).map(|t| t.1).collect()
+    [(st.cfg.stash_in_home(), Tab::Stash), (h.todo, Tab::Todo), (h.notifications, Tab::Notes)].into_iter().filter(|t| t.0).map(|t| t.1).collect()
 }
 /// The tab on show; the chosen one may have been switched off.
-fn tab(st: &State) -> Option<Tab> {
+pub fn tab(st: &State) -> Option<Tab> {
     let t = tabs(st);
     t.iter().copied().find(|x| *x == st.tab).or(t.first().copied())
 }
@@ -41,9 +42,6 @@ fn agenda_height(st: &State) -> f32 {
 pub fn size(st: &State, ctx: Ctx) -> (f32, f32) {
     let h = &st.cfg.home;
     let mut y = PAD + 50.0 + 12.0;
-    if h.media && st.track.is_some() {
-        y += 116.0 + 10.0;
-    }
     if h.timer {
         y += 52.0 + 10.0;
     }
@@ -62,6 +60,8 @@ pub fn draw(ui: &mut Ui) {
     let mut a = ui.p.area().inset(PAD, PAD);
     let mut head = a.cut_top(50.0);
     a.cut_top(12.0);
+    // The sign ends where the cards do, not the room around it.
+    head.w += 8.0;
     let set = head.cut_right(36.0);
     ui.icon_button(set.center(34.0, 34.0), g::SETTINGS, tr("Settings"), Act::Open(What::Settings(Page::General)));
     if let Some(r) = st.update.newer() {
@@ -78,10 +78,6 @@ pub fn draw(ui: &mut Ui) {
     ui.text(&greeting(st), rect(head.x, head.y + 2.0, head.w, 26.0), 19.0, 600, c.text);
     ui.text(&capital(&long_date(st.today())), rect(head.x, head.y + 28.0, head.w, 18.0), 12.5, 400, c.dim);
 
-    if h.media && st.track.is_some() {
-        media(ui, a.cut_top(116.0));
-        a.cut_top(10.0);
-    }
     if h.timer {
         timer(ui, a.cut_top(52.0));
         a.cut_top(10.0);
@@ -128,13 +124,105 @@ pub fn draw(ui: &mut Ui) {
     }
 }
 
+const EDGE: f32 = 14.0;
+const CARD: f32 = 140.0;
+/// One of several players.
+const SOURCE: f32 = 48.0;
+/// The players to choose from. One alone is the card already.
+fn sources(st: &State) -> &[Player] {
+    if st.players.len() > 1 {
+        &st.players[..st.players.len().min(5)]
+    } else {
+        &[]
+    }
+}
+fn several_play(st: &State) -> bool {
+    sources(st).iter().filter(|p| p.playing).count() > 1
+}
+/// The line above them is there for the button that stops them all.
+fn heading(st: &State) -> f32 {
+    if several_play(st) {
+        36.0
+    } else {
+        0.0
+    }
+}
+fn source(ui: &mut Ui, mut r: Rect, p: &Player) {
+    let (st, c) = (ui.st, ui.c);
+    r.h -= 4.0;
+    ui.p.fill(r, 14.0, if p.current { c.accent.alpha(0.22) } else { c.card });
+    let id = st.player_app(p);
+    let app = st.app_name(&id);
+    let title = if p.title.is_empty() { &app } else { &p.title };
+    let s = ui.spot(r, &format!("{app}: {title}"), 14.0, Act::Media(Cmd::Follow(p.key)));
+    s.role = Role::Radio(p.current);
+    let mut a = r.inset(9.0, 0.0);
+    ui.picture(&IconRef::App(id), a.cut_left(26.0).center(26.0, 26.0));
+    a.cut_left(11.0);
+    if p.can_play_pause {
+        let k = a.cut_right(28.0).center(28.0, 28.0);
+        ui.p.circle(k.cx(), k.cy(), 14.0, if p.playing { c.text } else { c.track });
+        let ink = if !p.playing {
+            c.text
+        } else if c.dark {
+            smooth_core::color::rgb(0x111114)
+        } else {
+            smooth_core::color::Color::WHITE
+        };
+        ui.p.icon(if p.playing { g::PAUSE } else { g::PLAY }, k, 12.0, ink);
+        let (word, button) = if p.playing { (tr("Pause"), Button::Pause) } else { (tr("Play"), Button::Play) };
+        ui.spot(k, &format!("{word}: {app}"), 14.0, Act::Media(Cmd::Preview(p.key, button)));
+        a.cut_right(10.0);
+    }
+    ui.text(title, rect(a.x, a.y + 5.0, a.w, 18.0), 13.0, 600, c.text);
+    let sub = if p.artist.is_empty() || p.title.is_empty() { app.clone() } else { format!("{app} · {}", p.artist) };
+    ui.text(&sub, rect(a.x, a.y + 22.0, a.w, 16.0), 11.5, 400, c.dim);
+}
+/// The timer has the pill to itself while it runs, so it comes along.
+pub fn music_size(st: &State) -> (f32, f32) {
+    let list = sources(st).len();
+    (W, EDGE * 2.0 + CARD + 10.0 + if list > 0 { heading(st) + list as f32 * SOURCE + 6.0 } else { 0.0 } + 38.0 + if st.timer.is_some() { 62.0 } else { 0.0 })
+}
+pub fn music(ui: &mut Ui) {
+    let st = ui.st;
+    let mut a = ui.p.area().inset(EDGE, EDGE);
+    let card = a.cut_top(CARD);
+    if st.track.is_some() {
+        media(ui, card);
+    } else {
+        ui.card(card);
+        ui.empty(card, g::PLAY, tr("Nothing is playing"), tr("Start something and it shows up here"));
+    }
+    a.cut_top(10.0);
+    if several_play(st) {
+        let mut h = a.cut_top(heading(st));
+        h.h -= 8.0;
+        let label = tr("Pause all");
+        let w = ui.p.measure(label, 13.0, 600) + 46.0;
+        ui.button(h.cut_right(w), Some(g::PAUSE), label, Kind::Normal, Act::Media(Cmd::PauseAll));
+        h.cut_left(4.0);
+        ui.text(tr("Playing now"), h, 12.5, 600, ui.c.dim);
+    }
+    for p in sources(st) {
+        source(ui, a.cut_top(SOURCE), p);
+    }
+    if !sources(st).is_empty() {
+        a.cut_top(6.0);
+    }
+    ui.slider(a.cut_top(38.0), if st.sound.muted { 0.0 } else { st.sound.volume }, Some(volume_glyph(st)), tr("Volume"), Slide::Volume);
+    if st.timer.is_some() {
+        a.cut_top(10.0);
+        timer(ui, a.cut_top(52.0));
+    }
+}
+
 fn media(ui: &mut Ui, r: Rect) {
     let (st, c) = (ui.st, ui.c);
     let Some(t) = &st.track else { return };
     let tint = music_color(st);
     ui.p.fill_gradient(r, 18.0, &[(0.0, tint.alpha(0.26)), (1.0, tint.alpha(0.07))], true);
     let mut a = r.inset(12.0, 12.0);
-    let cover = a.cut_left(92.0);
+    let cover = a.cut_left(a.h);
     match &st.cover {
         Some(k) => ui.p.image(&k.1, cover, 13.0, 1.0),
         None => {
@@ -143,17 +231,13 @@ fn media(ui: &mut Ui, r: Rect) {
         }
     }
     a.cut_left(14.0);
-    let mut top = a.cut_top(40.0);
-    if t.sources > 1 {
-        let b = top.cut_right(30.0);
-        ui.icon_button(rect(b.x, b.y, 28.0, 28.0), g::CAST, tr("Another player"), Act::Media(smooth_platform::media::Cmd::Other));
-    }
+    let top = a.cut_top(40.0);
     ui.text(&t.title, rect(top.x, top.y, top.w, 21.0), 14.5, 600, c.text);
     ui.text(if t.artist.is_empty() { tr("Unknown artist") } else { &t.artist }, rect(top.x, top.y + 20.0, top.w, 18.0), 12.5, 400, c.dim);
     let mut keys = a.cut_bottom(32.0);
     let now = t.now();
     if t.duration > 0.0 {
-        let line = rect(a.x, a.y + 3.0, a.w, 14.0);
+        let line = rect(a.x, a.cy() - 7.0, a.w, 14.0);
         let bar = rect(line.x, line.cy() - 2.0, line.w, 4.0);
         let v = (now / t.duration) as f32;
         ui.p.fill(bar, 2.0, c.track);
@@ -169,7 +253,6 @@ fn media(ui: &mut Ui, r: Rect) {
         ui.text(&countdown(now as i64), keys.cut_left(w), 11.5, 400, c.dim);
         ui.right(&countdown(t.duration as i64), keys.cut_right(w), 11.5, 400, c.dim);
     }
-    use smooth_platform::media::Cmd;
     transport_keys(ui, keys, t.playing, t.can_prev.then_some(Cmd::Prev), Some(Cmd::Toggle), t.can_next.then_some(Cmd::Next));
 }
 
@@ -201,7 +284,7 @@ pub(super) fn transport_keys(
 fn timer(ui: &mut Ui, r: Rect) {
     let (st, c) = (ui.st, ui.c);
     ui.card(r);
-    let mut a = r.inset(10.0, 9.0);
+    let mut a = r.inset(9.0, 9.0);
     if let Some(t) = &st.timer {
         let left = t.left().as_secs_f32();
         let ring = a.cut_left(34.0);
@@ -218,7 +301,7 @@ fn timer(ui: &mut Ui, r: Rect) {
     let focus = a.cut_right(118.0);
     let m = st.cfg.home.focus_minutes;
     ui.button(focus, Some(g::FOCUS), &format!("{} {m}", tr("Focus")), Kind::Primary, Act::Focus);
-    a.cut_right(8.0);
+    a.cut_right(6.0);
     for n in [15, 5] {
         ui.button(a.cut_right(if n > 9 { 62.0 } else { 55.0 }), None, &format!("{n} min"), Kind::Normal, Act::Timer(n * 60)).label = format!("{} {n} min", tr("Timer"));
         a.cut_right(6.0);
@@ -268,14 +351,16 @@ pub fn body(ui: &mut Ui) {
                 let s = ui.spot(hit, &format!("{}: {title}", tr("Copy")), 12.0, Act::StashCopy(i.id));
                 s.alt = Act::Open(What::Menu(Menu::Stash(i.id)));
                 s.take = Some(i.id);
-                r.cut_left(6.0);
+                r.cut_left(8.0);
                 super::clips::tile(ui, i, r.cut_left(34.0).center(34.0, 34.0), 9.0);
                 r.cut_left(10.0);
                 ui.icon_button(r.cut_right(30.0).center(28.0, 28.0), g::CLOSE, tr("Delete"), Act::StashDelete(i.id));
+                let when = ago(st, i.at);
+                let w = if i.pinned { ui.p.measure(&when, 11.5, 400) + 6.0 } else { 58.0 };
+                ui.right(&when, r.cut_right(w), 11.5, 400, c.faint);
                 if i.pinned {
-                    ui.p.icon(g::PIN, r.cut_right(20.0), 12.0, c.accent);
+                    ui.p.icon(g::PIN, r.cut_right(18.0), 12.0, c.accent);
                 }
-                ui.right(&ago(st, i.at), r.cut_right(58.0), 11.5, 400, c.faint);
                 r.cut_right(8.0);
                 if sub.is_empty() {
                     ui.text(&title, r, 13.0, 400, c.text);
@@ -331,6 +416,7 @@ fn calendar(ui: &mut Ui, mut a: Rect) {
     let monday = st.cfg.general.week_starts_monday;
     let today = st.today();
     let mut head = a.cut_top(34.0);
+    head.w += 8.0;
     let step = |n: i64| Act::Day(if st.month { st.day.add_months(n as i32) } else { st.day.add(n * 7) });
     ui.icon_button(head.cut_right(30.0).center(28.0, 28.0), g::RIGHT, tr("Later"), step(1));
     ui.icon_button(head.cut_right(30.0).center(28.0, 28.0), g::LEFT, tr("Earlier"), step(-1));

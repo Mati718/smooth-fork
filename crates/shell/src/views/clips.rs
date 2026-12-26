@@ -11,6 +11,7 @@ use smooth_core::{rect, Rect};
 
 const PAD: f32 = 18.0;
 const TOP: f32 = 44.0;
+const GAP: f32 = 12.0;
 const LIST: f32 = 440.0;
 const ROW: f32 = 56.0;
 const HEAD: f32 = 28.0;
@@ -33,8 +34,10 @@ pub fn draw(ui: &mut Ui) {
     let mut top = a.cut_top(TOP);
     let sorts: Vec<_> = Sort::ALL.iter().map(|s| (sort_name(*s).to_string(), *s == st.sort, Act::Sort(*s))).collect();
     let w: f32 = sorts.iter().map(|s| ui.p.measure(&s.0, 12.5, 600) + 26.0).fold(0.0, f32::max) * sorts.len() as f32;
-    ui.segments(top.cut_right(w.min(top.w * 0.55)), &sorts);
-    top.cut_right(10.0);
+    // The filters stand over the closer look, and the search over the list.
+    let side = w.max(a.w * 0.42).min(a.w * 0.55).round();
+    ui.segments(top.cut_right(side), &sorts);
+    top.cut_right(GAP);
     ui.field(top, Field::Clips, tr("Search what you copied"), Some(g::SEARCH), 15.0);
     a.cut_top(12.0);
 
@@ -67,8 +70,8 @@ pub fn draw(ui: &mut Ui) {
         ui.out.body = Some((a, st.clips.len().div_ceil(COLS) as f32 * CELL));
         return;
     }
-    let side = a.cut_right(a.w * 0.42);
-    a.cut_right(14.0);
+    let side = a.cut_right(side);
+    a.cut_right(GAP);
     let pins = pins(st);
     ui.out.body = Some((a, st.clips.len() as f32 * ROW + if pins > 0 { HEAD * if pins < st.clips.len() { 2.0 } else { 1.0 } } else { 0.0 }));
     if let Some(i) = st.clips.get(st.selected).and_then(|id| st.stash.get(*id)) {
@@ -128,7 +131,7 @@ fn choice(ui: &mut Ui, i: &StashItem, q: Rect, radius: f32, n: usize) {
 }
 fn row(ui: &mut Ui, i: &StashItem, r: Rect, n: usize) {
     let (st, c) = (ui.st, ui.c);
-    let q = r.inset(2.0, 1.5);
+    let q = r.inset(0.0, 1.5);
     choice(ui, i, q, 14.0, n);
     if !ui.p.sees(q) {
         return;

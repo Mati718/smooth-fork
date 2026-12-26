@@ -5,7 +5,7 @@ use crate::ui::*;
 use crate::{layout, views};
 use smooth_compose::{Bitmap, Gfx, Painter};
 use smooth_core::agents::{Agent, Phase};
-use smooth_core::color::{rgb, Color, Palette};
+use smooth_core::color::{rgb, Color};
 use smooth_core::config::{Agents, Config, Island};
 use smooth_core::date::Date;
 use smooth_core::edit::TextBox;
@@ -27,7 +27,7 @@ use std::time::{Duration, Instant};
 use windows::core::Result;
 use windows::Win32::System::WinRT::*;
 
-/// `what out.png [light] [pl] [scale=1.5] [wall=picture.jpg] [accent=#rrggbb]`; with an accent the
+/// `what out.png [light] [pl] [scale=1.5] [wall=picture.jpg] [accent=#rrggbb] [shadow] [tint=#rrggbb] [amount=0.4] [rings] [only=cpu,memory,disk]`; with an accent the
 /// picture is used as it is, so that several views can be put back into one scene.
 pub fn run(args: &[String]) -> Result<()> {
     unsafe {
@@ -39,6 +39,21 @@ pub fn run(args: &[String]) -> Result<()> {
         let gfx = Gfx::new()?;
         let scale: f32 = val("scale").and_then(|s| s.parse().ok()).unwrap_or(1.0);
         let mut st = demo(!has("light"), val("wall"), val("accent").and_then(Color::parse));
+        st.cfg.look.shadow = has("shadow");
+        st.cfg.look.tint_colour = val("tint").unwrap_or_default().into();
+        if let Some(a) = val("amount").and_then(|a| a.parse().ok()) {
+            st.cfg.look.tint_amount = a;
+        }
+        if has("rings") {
+            st.cfg.system.style = smooth_core::config::SystemStyle::Rings;
+        }
+        if let Some(v) = val("load").and_then(|l| l.parse::<f32>().ok()) {
+            (st.stats.cpu, st.stats.mem_used) = (v, (st.stats.mem_total as f32 * v) as u64);
+        }
+        if let Some(p) = val("only") {
+            (st.cfg.system.cpu, st.cfg.system.memory, st.cfg.system.disk) = (p.contains("cpu"), p.contains("memory"), p.contains("disk"));
+        }
+        st.pal = st.cfg.look.palette(st.pal.dark, st.accent, st.wall_colour);
         let name = args.first().map_or("bar", |s| s.as_str());
         if name == "layers" {
             let dir = std::path::PathBuf::from(args.get(1).map_or(".", |s| s.as_str()));
@@ -84,6 +99,29 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
     Some(vec![match name {
         "bar" => return Some(vec![]),
         "home" => What::Home,
+        "music" => What::Music,
+        "music-sources" | "music-both" => {
+            for (key, app, title, artist, playing) in
+                [(1, "MSEdge", "Northern Lights", "The Quiet Hours", true), (2, "Notes", "Building a boat in a shed, part 12", "Harbour Workshop", name == "music-both")]
+            {
+                st.players.push(os::media::Player {
+                    key,
+                    app: app.into(),
+                    title: title.into(),
+                    artist: artist.into(),
+                    current: key == 1,
+                    playing,
+                    can_play_pause: true,
+                    can_prev: true,
+                    can_next: true,
+                });
+            }
+            What::Music
+        }
+        "music-empty" => {
+            st.track = None;
+            What::Music
+        }
         "month" => {
             st.month = true;
             st.tab = Tab::Todo;
@@ -145,7 +183,17 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         "windows" => What::Windows("Notes".into()),
         "media-preview" | "media-paused" => {
             let id = "MSEdge";
-            st.players.push(os::media::Player { key: 1, app: id.into(), playing: name == "media-preview", can_play_pause: true, can_prev: true, can_next: true });
+            st.players.push(os::media::Player {
+                key: 1,
+                app: id.into(),
+                title: String::new(),
+                artist: String::new(),
+                current: true,
+                playing: name == "media-preview",
+                can_play_pause: true,
+                can_prev: true,
+                can_next: true,
+            });
             st.owner.insert(401, id.into());
             st.wins.push(os::wins::Win { hwnd: 401, title: "Northern Lights – The Quiet Hours".into(), aumid: id.into(), exe: String::new(), pid: 1, minimized: true, monitor: 1 });
             What::Windows(id.into())
@@ -386,7 +434,7 @@ fn agent(title: &str, phase: Phase) -> Agent {
 }
 
 fn glass(p: &mut Painter, st: &State, r: Rect, radius: f32) {
-    for i in (1..=14).rev() {
+    for i in (1..=if st.cfg.look.shadow { 14 } else { 0 }).rev() {
         let g = i as f32 * 1.6;
         p.fill(rect(r.x - g, r.y - g + 5.0, r.w + 2.0 * g, r.h + 2.0 * g), radius + g, Color::BLACK.alpha(if st.pal.dark { 0.018 } else { 0.007 }));
     }
@@ -480,7 +528,7 @@ fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], scale: f32) -> Result<(u32, u
 fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
     let mut cfg = Config::default();
     cfg.general.name = "Ada".into();
-    cfg.bar.order = vec![Island::Wallpaper, Island::Github, Island::Cpu, Island::Memory, Island::Status, Island::Pill, Island::Apps, Island::Ai, Island::Disk];
+    cfg.bar.order = vec![Island::Wallpaper, Island::Github, Island::System, Island::Status, Island::Pill, Island::Apps, Island::Clipboard, Island::Ai];
     cfg.weather.town = Some(Town { name: "Kraków".into(), region: "Małopolskie, Polska".into(), lat: 50.0, lon: 20.0 });
     cfg.feeds.github = "ada".into();
     cfg.bar.hidden_apps = vec!["Hidden".into()];
@@ -503,13 +551,14 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
                 st.cfg.bar.order.retain(|i| *i != Island::Wallpaper);
             }
             None => {
+                st.wall_colour = smooth_core::color::shade(&p.rgba());
                 st.accent = smooth_core::color::accent(&p.rgba()).unwrap_or(st.accent);
                 p.blur(9);
             }
         }
         st.wallpaper = Some(Bitmap::new(p.w, p.h, p.bgra));
     }
-    st.pal = Palette::new(dark, st.accent, st.cfg.look.tint);
+    st.pal = st.cfg.look.palette(dark, st.accent, st.wall_colour);
     let app = |id: &str, name: &str, t: &str| os::apps::App { id: id.into(), name: name.into(), target: t.into(), ..Default::default() };
     st.apps = vec![
         app("Microsoft.Windows.Explorer", "Explorer", ""),
@@ -655,7 +704,7 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
         plan("claude", "Claude", "Claude", vec![win("", 58.0, 7200, 18000), win("", 34.0, 4 * 86400, 7 * 86400)], 0),
         plan("codex", "Codex", "Codex", vec![win("", 81.0, 9000, 18000), win("", 61.0, 2 * 86400, 7 * 86400)], 4000),
     ];
-    st.found = crate::jobs::Found { t3: Some(2), own: vec![] };
+    st.found = crate::jobs::Found { claude: Some(true), t3: Some(2), own: vec![] };
     st.github = (0..200).map(|i| (day.add(i - 199), [0, 2, 1, 3, 4, 0, 1][(i * i) as usize % 7], (i * i) as u32 % 7 * 2)).map(|(d, l, n)| (d, l, if l == 0 { 0 } else { n.max(1) })).collect();
     for d in 0..7 {
         for (i, a) in ids.iter().enumerate().take(5) {

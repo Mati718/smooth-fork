@@ -1,5 +1,5 @@
 //! Settings. One TOML file; anything missing or wrong falls back to its default.
-use crate::color::Color;
+use crate::color::{Color, Palette};
 use crate::feeds::Town;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -49,8 +49,16 @@ choice!(
     /// What the disk island tells: the space that is left, or how busy the drive is.
     DiskShows { Free, Activity }
 );
+choice!(
+    /// How the computer island tells its numbers: next to each other, or as rings in one another.
+    SystemStyle { Numbers, Rings }
+);
 choice!(Glass { Live, Wallpaper, Solid });
 choice!(Theme { Dark, Light, Auto });
+choice!(
+    /// What a window does when it is minimised: fly to its icon, or run into it like water down a drain.
+    Minimise { Fly, Drain }
+);
 choice!(MotionStyle { Springy, Calm });
 choice!(MotionSpeed { Normal, Relaxed, Snappy });
 choice!(Clock { Auto, H24, H12 });
@@ -96,6 +104,8 @@ pub enum Island {
     Status,
     Pill,
     Apps,
+    /// Processor, memory and disks in one.
+    System,
     Memory,
     Cpu,
     Disk,
@@ -105,11 +115,26 @@ pub enum Island {
     ScreenTime,
     Wallpaper,
     Tray,
+    Clipboard,
 }
 
 impl Island {
-    pub const ALL: &'static [Island] =
-        &[Island::Status, Island::Pill, Island::Apps, Island::Memory, Island::Cpu, Island::Disk, Island::Network, Island::Ai, Island::Github, Island::ScreenTime, Island::Wallpaper, Island::Tray];
+    pub const ALL: &'static [Island] = &[
+        Island::Status,
+        Island::Pill,
+        Island::Apps,
+        Island::System,
+        Island::Memory,
+        Island::Cpu,
+        Island::Disk,
+        Island::Network,
+        Island::Ai,
+        Island::Github,
+        Island::ScreenTime,
+        Island::Wallpaper,
+        Island::Tray,
+        Island::Clipboard,
+    ];
     /// The pill and the apps are the bar itself; the rest can be switched off.
     pub fn fixed(self) -> bool {
         matches!(self, Island::Pill | Island::Apps | Island::Status)
@@ -122,6 +147,7 @@ pub struct Config {
     pub general: General,
     pub look: Look,
     pub bar: Bar,
+    pub system: System,
     pub home: Home,
     pub weather: WeatherCfg,
     pub search: SearchCfg,
@@ -155,13 +181,20 @@ pub struct General {
 pub struct Look {
     pub theme: Theme,
     pub glass: Glass,
-    /// 0.3 (clear) – 0.95 (nearly solid).
+    /// How much the glass covers what is behind it: 0.3 (clear) – 0.95 (nearly solid).
     pub tint: f32,
+    /// What colours the glass: `#rrggbb`, `wallpaper`, `accent`, or nothing.
+    pub tint_colour: String,
+    /// How strongly, 0–1.
+    pub tint_amount: f32,
+    /// A soft shadow around every piece of glass.
+    pub shadow: bool,
     /// `#rrggbb`; empty follows the wallpaper.
     pub accent: String,
     pub font: String,
     pub style: MotionStyle,
     pub speed: MotionSpeed,
+    pub minimise: Minimise,
     pub marquee: bool,
     pub album_colour: bool,
 }
@@ -217,6 +250,8 @@ impl Bar {
 #[serde(default)]
 pub struct Home {
     pub media: bool,
+    /// A player that starts pauses the others.
+    pub one_player: bool,
     pub timer: bool,
     pub stash: bool,
     pub todo: bool,
@@ -273,6 +308,8 @@ pub struct Feeds {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Ai {
+    /// Ask the Claude Code on this computer how much is used.
+    pub claude: bool,
     /// Read what T3 Code knows.
     pub t3: bool,
     pub codex: bool,
@@ -310,13 +347,40 @@ impl Default for Look {
             theme: Theme::Auto,
             glass: Glass::Live,
             tint: 0.62,
+            tint_colour: String::new(),
+            tint_amount: 0.4,
+            shadow: false,
             accent: String::new(),
             font: String::new(),
             style: MotionStyle::Springy,
             speed: MotionSpeed::Normal,
+            minimise: Minimise::Fly,
             marquee: true,
             album_colour: true,
         }
+    }
+}
+impl Look {
+    /// The tint when it is a colour of its own, and not one that follows something.
+    pub fn own_tint(&self) -> &str {
+        if self.tint_follows() {
+            ""
+        } else {
+            &self.tint_colour
+        }
+    }
+    pub fn tint_follows(&self) -> bool {
+        matches!(self.tint_colour.as_str(), "accent" | "wallpaper")
+    }
+    /// The colours of everything, as chosen here. A grey wallpaper has no colour to give.
+    pub fn palette(&self, dark: bool, accent: Color, wallpaper: Option<Color>) -> Palette {
+        let p = Palette::new(dark, accent, self.tint);
+        let colour = match self.tint_colour.as_str() {
+            "accent" => Some(accent),
+            "wallpaper" => wallpaper,
+            hex => Color::parse(hex),
+        };
+        colour.map_or(p, |c| p.tinted(c, self.tint_amount))
     }
 }
 impl Default for Bar {
@@ -324,7 +388,7 @@ impl Default for Bar {
         use Island::*;
         Self {
             edge: Edge::Bottom,
-            order: vec![Disk, Memory, Cpu, Status, Pill, Apps, Ai],
+            order: vec![System, Status, Pill, Apps, Clipboard, Ai],
             all_screens: true,
             apps_on: AppsOn::Everywhere,
             floating_panels: false,
@@ -343,9 +407,60 @@ impl Default for Bar {
         }
     }
 }
+/// What the computer island can show, in this order; in the rings from the outside in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Part {
+    Cpu,
+    Memory,
+    Disk,
+}
+/// The computer island on the bar. Its panel always shows everything.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct System {
+    pub cpu: bool,
+    pub memory: bool,
+    pub disk: bool,
+    pub style: SystemStyle,
+    /// The colours of the rings, `#rrggbb`; empty follows the wallpaper.
+    pub cpu_colour: String,
+    pub memory_colour: String,
+    pub disk_colour: String,
+}
+impl Default for System {
+    fn default() -> Self {
+        Self { cpu: true, memory: true, disk: true, style: SystemStyle::Numbers, cpu_colour: String::new(), memory_colour: String::new(), disk_colour: String::new() }
+    }
+}
+impl System {
+    pub fn parts(&self) -> Vec<Part> {
+        [(self.cpu, Part::Cpu), (self.memory, Part::Memory), (self.disk, Part::Disk)].into_iter().filter(|p| p.0).map(|p| p.1).collect()
+    }
+    /// The colour of its ring, `like` the wallpaper unless there is one of its own.
+    pub fn colour(&self, p: Part, like: Color, dark: bool) -> Color {
+        let own = match p {
+            Part::Cpu => &self.cpu_colour,
+            Part::Memory => &self.memory_colour,
+            Part::Disk => &self.disk_colour,
+        };
+        Color::parse(own).map_or(crate::color::trio(like, dark)[p as usize], |c| crate::color::on_glass(c, dark))
+    }
+    /// Show a part or leave it out. The last one stays: an empty island could not be clicked.
+    pub fn flip(&mut self, p: Part) {
+        let was = self.clone();
+        match p {
+            Part::Cpu => self.cpu ^= true,
+            Part::Memory => self.memory ^= true,
+            Part::Disk => self.disk ^= true,
+        }
+        if self.parts().is_empty() {
+            *self = was;
+        }
+    }
+}
 impl Default for Home {
     fn default() -> Self {
-        Self { media: true, timer: true, stash: true, todo: true, notifications: true, calendar: true, focus_minutes: 25 }
+        Self { media: true, one_player: false, timer: true, stash: true, todo: true, notifications: true, calendar: true, focus_minutes: 25 }
     }
 }
 impl Default for WeatherCfg {
@@ -376,7 +491,7 @@ impl Default for Feeds {
 
 impl Default for Ai {
     fn default() -> Self {
-        Self { t3: true, codex: true, sources: vec![], number: Number::Fullest, count: Count::Left, detail: Detail::Rings, warn: true, accounts: BTreeMap::new() }
+        Self { claude: true, t3: true, codex: true, sources: vec![], number: Number::Fullest, count: Count::Used, detail: Detail::Rings, warn: true, accounts: BTreeMap::new() }
     }
 }
 impl Ai {
@@ -412,6 +527,7 @@ impl Config {
             general: section(&t, "general"),
             look: section(&t, "look"),
             bar: section(&t, "bar"),
+            system: section(&t, "system"),
             home: section(&t, "home"),
             weather: section(&t, "weather"),
             search: section(&t, "search"),
@@ -431,13 +547,27 @@ impl Config {
                 self.bar.order.insert(at.min(self.bar.order.len()), must);
             }
         }
+        if self.system.parts().is_empty() {
+            (self.system.cpu, self.system.memory, self.system.disk) = (true, true, true);
+        }
+        for c in [&mut self.system.cpu_colour, &mut self.system.memory_colour, &mut self.system.disk_colour] {
+            *c = Color::parse(c).map_or(String::new(), Color::hex);
+        }
         self.look.tint = if self.look.tint.is_finite() { self.look.tint.clamp(0.3, 0.95) } else { 0.62 };
         self.bar.icon_size = if self.bar.icon_size.is_finite() { self.bar.icon_size.clamp(Bar::ICON_SIZE_MIN, Bar::ICON_SIZE_MAX).round() } else { 26.0 };
         if !matches!(self.look.accent.as_str(), "" | "windows") && Color::parse(&self.look.accent).is_none() {
             self.look.accent.clear();
         }
+        if !self.look.tint_follows() {
+            self.look.tint_colour = Color::parse(&self.look.tint_colour).map_or(String::new(), Color::hex);
+        }
+        self.look.tint_amount = if self.look.tint_amount.is_finite() { self.look.tint_amount.clamp(0.0, 1.0) } else { 0.4 };
         self.alerts.seconds = self.alerts.seconds.clamp(2, 60);
         self.home.focus_minutes = self.home.focus_minutes.clamp(1, 240);
+    }
+    /// Whether what was copied has a tab among the day. With an island of its own it needs none.
+    pub fn stash_in_home(&self) -> bool {
+        self.home.stash && !self.bar.order.contains(&Island::Clipboard)
     }
     pub fn load(path: &Path) -> Config {
         let Some(t) = crate::store::read(path) else { return Config::default() };
@@ -504,9 +634,9 @@ mod tests {
         assert_eq!(Config::parse("not toml ["), Config::default());
     }
     #[test]
-    fn limits_count_down_unless_told_otherwise() {
+    fn limits_count_up_unless_told_otherwise() {
         let ai = |s: &str| Config::parse(s).ai;
-        assert_eq!((ai("").shown(0.25), ai("[ai]\ncount = \"used\"\n").shown(0.25)), (0.75, 0.25));
+        assert_eq!((ai("").shown(0.25), ai("[ai]\ncount = \"left\"\n").shown(0.25)), (0.25, 0.75));
     }
     #[test]
     fn a_broken_file_is_kept() {
@@ -516,6 +646,53 @@ mod tests {
         let copy = p.with_extension("broken.toml");
         assert_eq!(std::fs::read_to_string(&copy).unwrap(), "[look\ntint = 0.5");
         let _ = (std::fs::remove_file(p), std::fs::remove_file(copy));
+    }
+    #[test]
+    fn glass_can_have_a_colour() {
+        let look = |s: &str| Config::parse(&format!("[look]\n{s}")).look;
+        let plain = look("");
+        assert!(!plain.shadow && plain.tint_colour.is_empty());
+        assert_eq!((look("tint_colour = \"red\"").tint_colour.as_str(), look("tint_colour = \"FF8800\"").tint_colour.as_str()), ("", "#ff8800"));
+        assert_eq!((look("tint_amount = 7.0").tint_amount, look("tint_amount = nan").tint_amount), (1.0, 0.4));
+        let accent = Color::parse("#4ade80").unwrap();
+        let glass = |l: &Look| l.palette(true, accent, None).tint;
+        assert_eq!(glass(&plain), Palette::new(true, accent, plain.tint).tint);
+        assert_ne!(glass(&look("tint_colour = \"#ff0000\"")), glass(&plain));
+        assert_eq!(glass(&look("tint_colour = \"accent\"")), glass(&look("tint_colour = \"#4ade80\"")));
+        let wall = look("tint_colour = \"wallpaper\"");
+        assert_eq!(wall.palette(true, accent, Color::parse("#ff0000")).tint, glass(&look("tint_colour = \"#ff0000\"")));
+        assert_eq!(glass(&wall), glass(&plain), "a grey wallpaper leaves the glass as it is");
+        assert_eq!((wall.own_tint(), look("tint_colour = \"#ff0000\"").own_tint()), ("", "#ff0000"));
+    }
+    #[test]
+    fn the_computer_island_shows_what_was_chosen() {
+        let mut s = Config::parse("[system]\ncpu = false\nstyle = \"rings\"\n").system;
+        assert_eq!((s.parts(), s.style), (vec![Part::Memory, Part::Disk], SystemStyle::Rings));
+        s.flip(Part::Disk);
+        s.flip(Part::Memory);
+        assert_eq!(s.parts(), [Part::Memory], "never nothing");
+        s.flip(Part::Cpu);
+        assert_eq!(s.parts(), [Part::Cpu, Part::Memory]);
+        let none = Config::parse("[system]\ncpu = false\nmemory = false\ndisk = false\nstyle = \"rings\"\n").system;
+        assert_eq!((none.parts().len(), none.style), (3, SystemStyle::Rings));
+    }
+    #[test]
+    fn rings_follow_the_wallpaper_unless_told_otherwise() {
+        let s = Config::parse("[system]\nmemory_colour = \"4ADE80\"\ndisk_colour = \"red\"\n").system;
+        assert_eq!((s.memory_colour.as_str(), s.disk_colour.as_str()), ("#4ade80", ""));
+        let (blue, red) = (Color::parse("#5080ff").unwrap(), Color::parse("#ff5050").unwrap());
+        assert_ne!(s.colour(Part::Cpu, blue, true), s.colour(Part::Cpu, red, true));
+        assert_eq!(s.colour(Part::Memory, blue, true), s.colour(Part::Memory, red, true));
+        assert_eq!(s.colour(Part::Disk, blue, true), crate::color::trio(blue, true)[2]);
+    }
+    #[test]
+    fn the_stash_is_in_one_place() {
+        let mut c = Config::default();
+        assert!(c.bar.order.contains(&Island::Clipboard) && !c.stash_in_home());
+        c.bar.order.retain(|i| *i != Island::Clipboard);
+        assert!(c.stash_in_home());
+        c.home.stash = false;
+        assert!(!c.stash_in_home());
     }
     #[test]
     fn values_are_clamped() {

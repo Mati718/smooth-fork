@@ -6,7 +6,7 @@ use crate::ui::*;
 use smooth_core::config::*;
 use smooth_core::date::minutes;
 use smooth_core::i18n::{plural, tr};
-use smooth_core::release::Version;
+use smooth_core::release::{Version, UPDATES};
 use smooth_core::usage::seats;
 use smooth_core::{rect, Rect};
 use std::rc::Rc;
@@ -38,9 +38,9 @@ pub fn draw(ui: &mut Ui, p: Page) {
     let mut a = ui.p.area();
     let mut nav = a.cut_left(NAV).inset(12.0, 14.0);
     let mut top = nav.cut_top(46.0);
-    top.cut_left(8.0);
+    top.cut_left(9.0);
     mark(ui, top.cut_left(22.0).center(20.0, 20.0));
-    top.cut_left(10.0);
+    top.cut_left(9.0);
     ui.text(smooth_core::APP, top, 15.0, 600, c.text);
     nav.cut_top(6.0);
     for x in Page::ALL {
@@ -62,7 +62,7 @@ pub fn draw(ui: &mut Ui, p: Page) {
     ui.p.fill(rect(a.x, a.y + 16.0, 1.0, a.h - 32.0), 0.0, c.line);
     let mut a = a.inset(26.0, 16.0);
     let mut head = a.cut_top(42.0);
-    ui.icon_button(head.cut_right(34.0).center(32.0, 32.0), g::CLOSE, tr("Close"), Act::Close);
+    ui.icon_button(head.cut_right(34.0).center(32.0, 32.0).offset(9.0, 0.0), g::CLOSE, tr("Close"), Act::Close);
     ui.text(page(p).1, head, 20.0, 600, c.text);
     a.cut_top(8.0);
     // Measure the page by laying it out without painting.
@@ -126,7 +126,10 @@ impl List<'_, '_, '_> {
     }
     fn pick(&mut self, title: &str, sub: &str, items: &[Pick]) {
         let w = items.iter().map(|i| self.ui.p.measure(i.0, 12.5, 600)).fold(0.0, f32::max) + 26.0;
-        let w = (w * items.len() as f32).min((self.a.w - 2.0 * ROW_PAD) * 0.62);
+        // All the room the words on the left leave, so that no choice is cut short without need.
+        let words = self.ui.p.measure(title, 13.5, 400).max(self.ui.p.measure(sub, 12.0, 400)) + 20.0;
+        let all = self.a.w - 2.0 * ROW_PAD;
+        let w = (w * items.len() as f32).min((all * 0.62).max(all - words));
         let Some(q) = self.row(title, sub, w) else { return };
         let r = rect(q.right() - w, q.cy() - 17.0, w, 34.0);
         let v: Vec<_> = items.iter().map(|(l, on, f)| (l.to_string(), *on, Act::Set(f.clone()))).collect();
@@ -173,6 +176,7 @@ pub fn island_name(i: Island) -> &'static str {
         Island::Tray => tr("Tray icons"),
         Island::Pill => tr("Pill"),
         Island::Apps => tr("Apps"),
+        Island::System => tr("Computer"),
         Island::Memory => tr("Memory"),
         Island::Cpu => tr("Processor"),
         Island::Disk => tr("Disks"),
@@ -181,6 +185,7 @@ pub fn island_name(i: Island) -> &'static str {
         Island::Github => "GitHub",
         Island::ScreenTime => tr("Screen time"),
         Island::Wallpaper => tr("Wallpaper"),
+        Island::Clipboard => tr("Clipboard"),
     }
 }
 
@@ -208,15 +213,30 @@ fn rows(l: &mut List, p: Page) {
                 tr("Live blurs what is behind; wallpaper costs less"),
                 picks!(cfg.look.glass, look.glass; tr("Live") => Glass::Live, tr("Wallpaper") => Glass::Wallpaper, tr("Solid") => Glass::Solid),
             );
-            if let Some(q) = l.row(tr("Tint"), tr("How strongly the glass is coloured"), 230.0) {
+            if let Some(q) = l.row(tr("Opacity"), tr("How much the glass covers what is behind it"), 230.0) {
                 let r = rect(q.right() - 220.0, q.cy() - 15.0, 220.0, 30.0);
-                l.ui.slider(r, (cfg.look.tint - 0.3) / 0.65, None, tr("Tint"), Slide::Tint);
+                l.ui.slider(r, (cfg.look.tint - 0.3) / 0.65, None, tr("Opacity"), Slide::Tint);
             }
-            accent(l);
+            let tint = &cfg.look.tint_colour;
+            swatches(l, tr("Tint"), tr("Colours the glass of the bar and the panels"), tint, &["", "wallpaper", "accent"], st.accent, |c, v| c.look.tint_colour = v);
+            l.field(tr("Tint of your own"), tr("Any colour as #rrggbb; empty for none"), Field::TintColour, "#7aa2f7");
+            if !tint.is_empty() {
+                if let Some(q) = l.row(tr("Strength of the tint"), tr("Stays dark or light enough for the text"), 230.0) {
+                    let r = rect(q.right() - 220.0, q.cy() - 15.0, 220.0, 30.0);
+                    l.ui.slider(r, cfg.look.tint_amount, None, tr("Strength of the tint"), Slide::TintAmount);
+                }
+            }
+            l.toggle(tr("Shadow"), tr("Around the bar and the panels"), cfg.look.shadow, |c| c.look.shadow ^= true);
+            swatches(l, tr("Accent"), tr("Automatic follows the wallpaper"), &cfg.look.accent, &["", "windows"], st.accent, |c, v| c.look.accent = v);
             l.field(tr("Typeface"), tr("Name of an installed font; empty for the system one"), Field::Font, "Segoe UI");
             l.section(tr("Motion"));
             l.pick(tr("Character"), "", picks!(cfg.look.style, look.style; tr("Springy") => MotionStyle::Springy, tr("Calm") => MotionStyle::Calm));
             l.pick(tr("Speed"), "", picks!(cfg.look.speed, look.speed; tr("Relaxed") => MotionSpeed::Relaxed, tr("Normal") => MotionSpeed::Normal, tr("Snappy") => MotionSpeed::Snappy));
+            l.pick(
+                tr("Minimised windows"),
+                tr("Being drawn in costs a little more; never in games"),
+                picks!(cfg.look.minimise, look.minimise; tr("Fly to the icon") => Minimise::Fly, tr("Are drawn in") => Minimise::Drain),
+            );
             l.toggle(tr("Scroll long titles"), "", cfg.look.marquee, |c| c.look.marquee ^= true);
             l.toggle(tr("Colour from the album cover"), "", cfg.look.album_colour, |c| c.look.album_colour ^= true);
             if !st.look.animations {
@@ -252,6 +272,25 @@ fn rows(l: &mut List, p: Page) {
                 let on = cfg.bar.order.contains(&i);
                 l.switch(island_name(i), "", on, Act::Set(Rc::new(move |c| if on { c.bar.order.retain(|x| *x != i) } else { c.bar.order.push(i) })));
             }
+            if cfg.bar.order.contains(&Island::System) {
+                l.section(tr("The computer on the bar"));
+                l.pick(tr("How it looks"), tr("Rings take the least room"), picks!(cfg.system.style, system.style; tr("Numbers") => SystemStyle::Numbers, tr("Rings") => SystemStyle::Rings));
+                l.toggle(tr("Processor"), "", cfg.system.cpu, |c| c.system.flip(Part::Cpu));
+                l.toggle(tr("Memory"), "", cfg.system.memory, |c| c.system.flip(Part::Memory));
+                l.toggle(tr("Disk"), "", cfg.system.disk, |c| c.system.flip(Part::Disk));
+                if cfg.system.style == SystemStyle::Rings {
+                    for p in cfg.system.parts() {
+                        let (name, cur, set): (_, _, fn(&mut Config, String)) = match p {
+                            Part::Cpu => (tr("Colour of the processor"), &cfg.system.cpu_colour, |c, v| c.system.cpu_colour = v),
+                            Part::Memory => (tr("Colour of the memory"), &cfg.system.memory_colour, |c, v| c.system.memory_colour = v),
+                            Part::Disk => (tr("Colour of the disk"), &cfg.system.disk_colour, |c, v| c.system.disk_colour = v),
+                        };
+                        let auto = System::default().colour(p, st.accent, st.pal.dark);
+                        swatches(l, name, tr("Automatic follows the wallpaper"), cur, &[""], auto, set);
+                    }
+                    l.note(tr("A ring turns yellow above 80% and red above 92%."));
+                }
+            }
             if cfg.bar.order.contains(&Island::Disk) {
                 l.pick(tr("On the disk island"), "", picks!(cfg.bar.disk, bar.disk; tr("Free space") => DiskShows::Free, tr("Activity") => DiskShows::Activity));
             }
@@ -274,9 +313,13 @@ fn rows(l: &mut List, p: Page) {
         }
         Page::Home => {
             l.section(tr("What the pill opens"));
-            l.toggle(tr("Music"), "", cfg.home.media, |c| c.home.media ^= true);
+            l.toggle(tr("Music"), tr("While something is playing; otherwise the same as the clock"), cfg.home.media, |c| c.home.media ^= true);
+            l.toggle(tr("Only one plays at a time"), tr("Starting one player pauses the others"), cfg.home.one_player, |c| c.home.one_player ^= true);
+            l.section(tr("What the clock opens"));
             l.toggle(tr("Timer and focus"), "", cfg.home.timer, |c| c.home.timer ^= true);
-            l.toggle(tr("Stash"), tr("Remembers what you copied"), cfg.home.stash, |c| c.home.stash ^= true);
+            if !cfg.bar.order.contains(&Island::Clipboard) {
+                l.toggle(tr("Stash"), tr("Remembers what you copied"), cfg.home.stash, |c| c.home.stash ^= true);
+            }
             l.toggle(tr("To do"), "", cfg.home.todo, |c| c.home.todo ^= true);
             l.toggle(tr("Notifications"), "", cfg.home.notifications, |c| c.home.notifications ^= true);
             l.toggle(tr("Calendar"), "", cfg.home.calendar, |c| c.home.calendar ^= true);
@@ -354,6 +397,13 @@ fn rows(l: &mut List, p: Page) {
         }
         Page::Ai => {
             l.section(tr("Where the numbers come from"));
+            let claude = match st.found.claude {
+                _ if !cfg.ai.claude => tr("Asks the Claude Code on this PC, which uses its own sign-in"),
+                Some(true) => tr("Connected: asked every few minutes"),
+                Some(false) => tr("Gave no limits. Sign in with: claude auth login"),
+                None => tr("Claude Code was not found on this computer"),
+            };
+            l.toggle("Claude", claude, cfg.ai.claude, |c| c.ai.claude ^= true);
             match st.found.t3 {
                 Some(n) => {
                     let sub = format!("{} {}", tr("Found:"), plural(n as u64, "account with limits", "accounts with limits", ["konto z limitami", "konta z limitami", "kont z limitami"]));
@@ -364,9 +414,9 @@ fn rows(l: &mut List, p: Page) {
                 }
             }
             if st.claude_ready {
-                l.row("Claude Code", tr("Connected: limits update while you use it"), 0.0);
+                l.row(tr("Claude Code in a terminal"), tr("Connected: limits update while you use it there"), 0.0);
             } else {
-                l.button("Claude Code", tr("Reads your limits from its status line, never your account"), tr("Connect"), Act::ClaudeSetup);
+                l.button(tr("Claude Code in a terminal"), tr("Reads your limits from its status line, never your account"), tr("Connect"), Act::ClaudeSetup);
             }
             l.toggle("Codex", tr("Reads what it writes down on this PC"), cfg.ai.codex, |c| c.ai.codex ^= true);
             for (i, s) in cfg.ai.sources.iter().enumerate() {
@@ -442,7 +492,7 @@ fn rows(l: &mut List, p: Page) {
             l.note(tr("There is no account and no tracking. Notes, codes, clipboard and screen time live in one folder on this PC and are never sent anywhere."));
             l.toggle(tr("Remember what I copy"), tr("Passwords from password managers are always skipped"), cfg.feeds.clipboard, |c| c.feeds.clipboard ^= true);
             l.section(tr("What goes online"));
-            l.note(tr("GitHub is asked for new versions, unless you switch that off. The rest only if you switch it on: weather (Open-Meteo), calendars at the addresses you add, public contributions from GitHub. Web searches open in your browser."));
+            l.note(tr("Claude Code is asked for your limits, unless you switch that off. The rest only if you switch it on: weather (Open-Meteo), calendars at the addresses you add, public contributions from GitHub. Web searches open in your browser."));
             l.button(tr("Your data"), "", tr("Open folder"), Act::Url(smooth_platform::util::data_dir().to_string_lossy().into_owned()));
         }
         Page::About => {
@@ -451,6 +501,7 @@ fn rows(l: &mut List, p: Page) {
             let title = format!("{} {}", tr("Version"), Version::own());
             let last = || u.looked.map_or(String::new(), |t| format!("{} {}", tr("looked at"), st.clock(minutes(t))));
             match (&u.stage, u.newer()) {
+                _ if !UPDATES => drop(l.row(&title, tr("This fork does not look for new versions"), 0.0)),
                 (Stage::Fetching(_) | Stage::Ready, _) => drop(l.row(&title, tr("Fetching the new version"), 0.0)),
                 (_, Some(r)) => l.button(&title, &tr("Smooth {} is here").replace("{}", &r.version.to_string()), tr("See what is new"), Act::Open(What::Update)),
                 (Stage::Looking, _) => drop(l.row(&title, tr("Looking for a new version…"), 0.0)),
@@ -458,7 +509,9 @@ fn rows(l: &mut List, p: Page) {
                 (Stage::Rest, None) if u.looked.is_some() => l.button(&title, &format!("{} · {}", tr("This is the newest version"), last()), tr("Look again"), Act::LookForUpdate),
                 (Stage::Rest, None) => l.button(&title, "", tr("Look for a new one"), Act::LookForUpdate),
             }
-            l.toggle(tr("Look for new versions"), tr("Asks GitHub a few times a day; nothing is installed by itself"), cfg.general.updates, |c| c.general.updates ^= true);
+            if UPDATES {
+                l.toggle(tr("Look for new versions"), tr("Asks GitHub a few times a day; nothing is installed by itself"), cfg.general.updates, |c| c.general.updates ^= true);
+            }
             l.note(tr("Free software under the GPL 3.0 licence. An independent project, not connected with Microsoft."));
             l.button(tr("Quit"), tr("The Windows taskbar comes back at once"), tr("Quit"), Act::Quit);
         }
@@ -468,40 +521,47 @@ fn rows(l: &mut List, p: Page) {
 /// Limits from anywhere, in the format of `usage::own`.
 const EXAMPLE: &str = r#"{"name": "Budget", "windows": [{"label": "Tokens", "used": 40, "of": 200, "resets_at": "2027-02-01", "minutes": 43200}]}"#;
 
-fn accent(l: &mut List) {
+/// A row of colours to choose from, after some with a meaning of their own.
+fn swatches(l: &mut List, title: &str, sub: &str, cur: &str, special: &[&'static str], auto: smooth_core::color::Color, set: fn(&mut Config, String)) {
     let st = l.ui.st;
-    let cur = st.cfg.look.accent.clone();
-    let Some(q) = l.row(tr("Accent"), tr("Automatic follows the wallpaper"), 321.0) else { return };
+    let colours = ["#7aa2f7", "#a78bfa", "#f472b6", "#fb7185", "#fb923c", "#facc15", "#4ade80", "#2dd4bf"];
+    let Some(q) = l.row(title, sub, (special.len() + colours.len()) as f32 * 31.0 + 11.0) else { return };
     let c = l.ui.c;
-    let choices = ["", "windows", "#7aa2f7", "#a78bfa", "#f472b6", "#fb7185", "#fb923c", "#facc15", "#4ade80", "#2dd4bf"];
-    let mut x = q.right();
-    for hex in choices.iter().rev() {
+    // Nothing chosen means a colour from the wallpaper for the accent, and none at all for the glass.
+    let none = special.contains(&"accent");
+    let mut x = q.right() + 5.0;
+    for v in special.iter().chain(&colours).rev() {
         let r = rect(x - 28.0, q.cy() - 13.0, 26.0, 26.0);
         x -= 31.0;
-        let letter = match *hex {
-            "" => "A",
-            "windows" => "W",
-            _ => "",
+        let (letter, name) = match *v {
+            "" if none => ("", tr("None")),
+            "" => ("A", tr("Automatic")),
+            "wallpaper" => (tr("Wallpaper").get(..1).unwrap_or(""), tr("Wallpaper")),
+            "accent" => ("A", tr("Accent")),
+            "windows" => ("W", tr("As in Windows")),
+            hex => ("", hex),
         };
-        let own = st.look.accent.filter(|_| *hex == "windows").map(|c| smooth_core::color::readable(smooth_core::color::rgb(c)));
-        let col = own.or(smooth_core::color::Color::parse(hex)).unwrap_or(st.accent);
-        l.ui.p.circle(r.cx(), r.cy(), 10.0, col);
+        let own = match *v {
+            "windows" => st.look.accent.map(|c| smooth_core::color::readable(smooth_core::color::rgb(c))),
+            "wallpaper" => Some(st.wall_colour.unwrap_or(smooth_core::color::rgb(0x9a9aa2))),
+            "accent" => Some(c.accent),
+            hex => smooth_core::color::Color::parse(hex),
+        };
+        if v.is_empty() && none {
+            l.ui.p.ring(r.cx(), r.cy(), 9.2, 1.6, 1.0, c.faint, c.faint);
+        } else {
+            l.ui.p.circle(r.cx(), r.cy(), 10.0, own.unwrap_or(auto));
+        }
         if !letter.is_empty() {
             l.ui.center(letter, r, 11.0, 600, smooth_core::color::rgb(0x101014));
         }
-        if *hex == cur {
+        if *v == cur {
             l.ui.p.ring(r.cx(), r.cy(), 12.6, 1.8, 1.0, c.text, c.text);
         }
-        let v = hex.to_string();
-        let name = match *hex {
-            "" => tr("Automatic"),
-            "windows" => tr("As in Windows"),
-            _ => hex,
-        };
-        l.ui.spot(r, name, 13.0, Act::Set(Rc::new(move |c| c.look.accent = v.clone()))).role = Role::Radio(*hex == cur);
+        let to = v.to_string();
+        l.ui.spot(r, name, 13.0, Act::Set(Rc::new(move |c| set(c, to.clone())))).role = Role::Radio(*v == cur);
     }
 }
-
 fn short_url(u: &str) -> String {
     let host = u.split("//").nth(1).unwrap_or(u).split('/').next().unwrap_or(u);
     format!("{host}/…")

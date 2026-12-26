@@ -49,15 +49,20 @@ pub fn grows_from(st: &State, w: &What) -> Option<Island> {
     if st.cfg.bar.floating_panels {
         None
     } else {
-        panel_owner(w)
+        panel_owner(st, w)
     }
 }
 
 /// The island that normally expands, even when the panel is set to float.
-pub fn panel_owner(w: &What) -> Option<Island> {
+pub fn panel_owner(st: &State, w: &What) -> Option<Island> {
     match w {
-        What::Home | What::Start | What::Code | What::Clips | What::Shot | What::Update => Some(Island::Pill),
-        What::Quick(_) => Some(Island::Status),
+        // With an island of its own the clipboard leaves the pill as it is.
+        What::Clips if st.cfg.bar.order.contains(&Island::Clipboard) => Some(Island::Clipboard),
+        // The apps that found no room open beside the ones that did, not in their place.
+        What::Widget(Island::Apps) => None,
+        What::Widget(i) => Some(*i),
+        What::Music | What::Start | What::Code | What::Clips | What::Shot | What::Update => Some(Island::Pill),
+        What::Quick(_) | What::Weather | What::Home => Some(Island::Status),
         _ => None,
     }
 }
@@ -139,6 +144,10 @@ pub struct Overlay {
     /// The islands, and what opens above them.
     bars: ContainerVisual,
     panels: ContainerVisual,
+    /// Windows on their way into the bar, under its islands.
+    pub drains: ContainerVisual,
+    /// Under those: what hides a real window while its picture comes out of the bar.
+    pub floors: ContainerVisual,
     touch: Touch,
     style: GlassStyle,
     wall: Option<Layer>,
@@ -193,6 +202,9 @@ impl Overlay {
         let glow = st.pal.accent;
         let touch = Touch::new(gfx, (620.0 * scale, 150.0 * scale), glow.alpha(0.55))?;
         root.Children()?.InsertAtTop(&touch.visual)?;
+        let (floors, drains) = (c.CreateContainerVisual()?, c.CreateContainerVisual()?);
+        root.Children()?.InsertAtTop(&floors)?;
+        root.Children()?.InsertAtTop(&drains)?;
         root.Children()?.InsertAtTop(&bars)?;
         root.Children()?.InsertAtTop(&panels)?;
         let o = Overlay {
@@ -205,6 +217,8 @@ impl Overlay {
             _target: target,
             bars,
             panels,
+            drains,
+            floors,
             touch,
             style: GlassStyle::new(gfx, Backdrop::Solid, scale, Self::shadow(st))?,
             wall: None,
@@ -236,7 +250,9 @@ impl Overlay {
         Ok(o)
     }
     fn shadow(st: &State) -> f32 {
-        if st.pal.dark {
+        if !st.cfg.look.shadow {
+            0.0
+        } else if st.pal.dark {
             1.0
         } else {
             0.55
@@ -298,6 +314,8 @@ impl Overlay {
         let (panel, menu, tip) = (mine(&shown.panel), mine(&shown.menu), mine(&shown.picker).or_else(|| mine(&shown.tip)));
         let grown = panel.as_ref().and_then(|p| Some((grows_from(st, &p.what)?, views::size(st, &sh, self.ctx, &p.what))));
         let mut places = layout::islands(st, &sh, &mut self.ctx, grown);
+        // An island that found no room on this screen cannot grow; its panel floats instead.
+        let grown = grown.filter(|(i, _)| places.iter().any(|p| p.0 == *i));
         // Adding a pin changes the width of the whole bar. Keep the switches under the pointer.
         if matches!(panel.as_ref().map(|p| &p.what), Some(What::Quick(Quick::Tray))) {
             let old = self.surface(Slot::Bar(Island::Status)).filter(|s| s.what == What::Quick(Quick::Tray));
@@ -390,7 +408,7 @@ impl Overlay {
                 What::Menu(_) => layout::at(st, cx.ctx, p.from.x, p.from.y, s),
                 // Magnified apps reach above the bar.
                 What::Tip(_) => layout::above(st, cx.ctx, p.from, s, if apps.is_some_and(|a| a.contains(p.from.cx(), p.from.cy())) { 19.0 } else { 9.0 }),
-                w if st.cfg.bar.floating_panels && panel_owner(w).is_some() => layout::popover(st, cx.ctx, p.from, s),
+                w if st.cfg.bar.floating_panels && panel_owner(st, w).is_some() => layout::popover(st, cx.ctx, p.from, s),
                 _ => layout::above(st, cx.ctx, p.from, s, 10.0),
             }
         };
@@ -612,6 +630,13 @@ impl Overlay {
     pub fn spot(&self, s: Slot, p: Place) -> Option<(&Spot, Rect)> {
         let f = self.surface(s)?;
         Some((f.page.spot(p)?, f.page.place(p)?.offset(f.rect.x, f.rect.y)))
+    }
+    /// Where on the desktop the windows of an app fold up to: its icon, or the middle of the apps if it has none here.
+    pub fn landing(&self, app: Option<&str>) -> Option<win::Landing> {
+        let s = self.surface(Slot::Bar(Island::Apps))?;
+        let icon = app.and_then(|id| s.page.out.sprites.iter().find(|p| p.key == id)).map(|p| p.r.offset(s.rect.x, s.rect.y));
+        let r = px(icon.unwrap_or_else(|| s.rect.center(26.0, 26.0)), self.scale).offset(self.m.x as f32, self.m.y as f32);
+        Some([r.x, r.y, r.right(), r.bottom()].map(|v| v.round() as i16))
     }
     pub fn island(&self, i: Island) -> Option<Rect> {
         self.bar.iter().find(|b| b.0 == i).map(|b| b.1.rect)
@@ -874,12 +899,61 @@ mod tests {
         let mut st = State::new(Default::default(), look);
         for floating in [false, true, false] {
             st.cfg.bar.floating_panels = floating;
-            for what in [What::Start, What::Home, What::Clips, What::Code, What::Shot, What::Update] {
+            for what in [What::Start, What::Music, What::Code, What::Shot, What::Update] {
                 assert_eq!(grows_from(&st, &what), (!floating).then_some(Island::Pill));
             }
             assert_eq!(grows_from(&st, &What::Quick(Quick::Main)), (!floating).then_some(Island::Status));
-            assert_eq!(grows_from(&st, &What::Widget(Island::Github)), None);
+            for what in [What::Weather, What::Home] {
+                assert_eq!(grows_from(&st, &what), (!floating).then_some(Island::Status));
+            }
+            for i in [Island::System, Island::Memory, Island::Cpu, Island::Disk, Island::Network, Island::Ai, Island::Github, Island::ScreenTime, Island::Wallpaper] {
+                assert_eq!(grows_from(&st, &What::Widget(i)), (!floating).then_some(i));
+            }
+            assert_eq!(grows_from(&st, &What::Widget(Island::Apps)), None, "it would cover the apps");
+            assert_eq!(grows_from(&st, &What::Windows("a".into())), None);
         }
+    }
+    #[test]
+    fn the_clipboard_and_the_limits_grow_out_of_their_own_islands() {
+        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, polish: false, accent: None };
+        let mut st = State::new(Default::default(), look);
+        assert!(st.cfg.bar.order.contains(&Island::Clipboard));
+        assert_eq!(grows_from(&st, &What::Clips), Some(Island::Clipboard));
+        assert_eq!(grows_from(&st, &What::Widget(Island::Ai)), Some(Island::Ai));
+        st.cfg.bar.floating_panels = true;
+        assert_eq!((grows_from(&st, &What::Clips), grows_from(&st, &What::Widget(Island::Ai))), (None, None));
+        st.cfg.bar.floating_panels = false;
+        st.cfg.bar.order.retain(|i| *i != Island::Clipboard);
+        assert_eq!(grows_from(&st, &What::Clips), Some(Island::Pill));
+    }
+    #[test]
+    fn the_pill_opens_the_music_and_the_clock_the_day() {
+        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, polish: false, accent: None };
+        let mut st = State::new(Default::default(), look);
+        assert_eq!(st.pill_opens(), What::Home, "nothing is playing");
+        let track = smooth_platform::media::Track {
+            app: String::new(),
+            title: "Song".into(),
+            artist: String::new(),
+            cover: None,
+            playing: true,
+            position: 0.0,
+            duration: 0.0,
+            at: Instant::now(),
+            can_next: false,
+            can_prev: false,
+            can_seek: false,
+            sources: 1,
+        };
+        st.track = Some(track.clone());
+        assert_eq!(st.pill_opens(), What::Music);
+        st.timer = Some(Timer { total: 60, ends: Instant::now() + Duration::from_secs(60), paused: None, focus: false });
+        assert_eq!(st.pill_opens(), What::Music, "a timer does not lock the music out");
+        st.track = None;
+        assert_eq!(st.pill_opens(), What::Home);
+        st.track = Some(track);
+        st.cfg.home.media = false;
+        assert_eq!(st.pill_opens(), What::Home);
     }
     #[test]
     fn the_bar_leaves_only_when_nobody_needs_it() {

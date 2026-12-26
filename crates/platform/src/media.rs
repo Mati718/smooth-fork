@@ -64,10 +64,13 @@ pub enum Cmd {
     Next,
     Prev,
     Seek(f64),
-    /// Follow the next app that has something to play.
-    Other,
+    /// Follow this player from now on.
+    Follow(u64),
     Players,
+    /// This player plays something else.
+    Title(u64),
     Preview(u64, Button),
+    PauseAll,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -78,11 +81,15 @@ pub enum Button {
     Next,
 }
 
-/// Window previews need only the transport state, even for players that are not current.
+/// One of the apps with something to play, also when another one is followed.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Player {
     pub key: u64,
     pub app: String,
+    pub title: String,
+    pub artist: String,
+    /// The one that is followed: the pill shows it and its keys go there.
+    pub current: bool,
     pub playing: bool,
     pub can_play_pause: bool,
     pub can_prev: bool,
@@ -93,17 +100,32 @@ struct Transport {
     key: u64,
     app: String,
     session: Session,
-    token: i64,
+    tokens: [i64; 2],
+    title: String,
+    artist: String,
 }
 impl Transport {
     fn new(key: u64, session: Session, tx: &Sender<Cmd>) -> Result<Self> {
         let app = session.SourceAppUserModelId()?.to_string();
-        let tx = tx.clone();
-        let token = session.PlaybackInfoChanged(&TypedEventHandler::new(move |_, _| {
-            let _ = tx.send(Cmd::Players);
-            Ok(())
-        }))?;
-        Ok(Self { key, app, session, token })
+        let send = |c: Cmd| {
+            let tx = tx.clone();
+            move || {
+                let _ = tx.send(c);
+                Ok(())
+            }
+        };
+        let (a, b) = (send(Cmd::Players), send(Cmd::Title(key)));
+        let tokens = [session.PlaybackInfoChanged(&TypedEventHandler::new(move |_, _| a()))?, session.MediaPropertiesChanged(&TypedEventHandler::new(move |_, _| b()))?];
+        let mut out = Self { key, app, session, tokens, title: String::new(), artist: String::new() };
+        out.read_title();
+        Ok(out)
+    }
+
+    fn read_title(&mut self) {
+        if let Ok(p) = self.session.TryGetMediaPropertiesAsync().and_then(|a| a.join()) {
+            self.title = p.Title().map(|t| t.to_string()).unwrap_or_default();
+            self.artist = p.Artist().map(|t| t.to_string()).unwrap_or_default();
+        }
     }
 
     fn state(&self) -> Result<Player> {
@@ -113,6 +135,9 @@ impl Transport {
         Ok(Player {
             key: self.key,
             app: self.app.clone(),
+            title: self.title.clone(),
+            artist: self.artist.clone(),
+            current: false,
             playing,
             can_play_pause: c.IsPlayPauseToggleEnabled()? || if playing { c.IsPauseEnabled()? } else { c.IsPlayEnabled()? },
             can_prev: c.IsPreviousEnabled()?,
@@ -148,7 +173,8 @@ impl Transport {
 }
 impl Drop for Transport {
     fn drop(&mut self) {
-        let _ = self.session.RemovePlaybackInfoChanged(self.token);
+        let _ = self.session.RemovePlaybackInfoChanged(self.tokens[0]);
+        let _ = self.session.RemoveMediaPropertiesChanged(self.tokens[1]);
     }
 }
 
@@ -259,29 +285,52 @@ pub fn start(post: Post<Option<Track>>, post_players: Post<Vec<Player>>) -> Send
                     })
                     .collect();
             }
-            if let Cmd::Preview(key, button) = cmd {
-                if let Some(p) = transports.iter().find(|p| p.key == key) {
-                    let _ = p.press(button);
+            match cmd {
+                Cmd::Preview(key, button) => {
+                    if let Some(p) = transports.iter().find(|p| p.key == key) {
+                        let _ = p.press(button);
+                    }
                 }
-            }
-            if matches!(cmd, Cmd::Sessions | Cmd::Players) {
-                let next: Vec<_> = transports.iter().filter_map(|p| p.state().ok()).collect();
-                if players != next {
-                    players = next;
-                    post_players(players.clone());
+                Cmd::PauseAll => {
+                    for p in &transports {
+                        let _ = p.press(Button::Pause);
+                    }
                 }
+                Cmd::Title(key) => {
+                    if let Some(p) = transports.iter_mut().find(|p| p.key == key) {
+                        p.read_title();
+                    }
+                }
+                _ => {}
             }
+            let news = matches!(cmd, Cmd::Sessions | Cmd::Players | Cmd::Title(_) | Cmd::Follow(_));
             let name = |s: &Session| s.SourceAppUserModelId().map(|h| h.to_string()).unwrap_or_default();
-            if cmd == Cmd::Other && all.len() > 1 {
-                let at = watch.as_ref().and_then(|w| all.iter().position(|s| name(s) == name(&w.session))).unwrap_or(0);
-                picked = Some(name(&all[(at + 1) % all.len()]));
+            // One browser can have several players under one name, so the session itself counts first.
+            let mut wanted = watch.as_ref().map(|w| w.session.clone()).filter(|s| picked.is_some() && all.contains(s));
+            if let Cmd::Follow(key) = cmd {
+                if let Some(p) = transports.iter().find(|p| p.key == key) {
+                    picked = Some(p.app.clone());
+                    wanted = Some(p.session.clone());
+                }
             }
-            if matches!(cmd, Cmd::Sessions | Cmd::Other) || watch.is_none() {
-                let chosen = picked.as_ref().and_then(|p| all.iter().find(|s| name(s) == *p).cloned()).or_else(|| m.GetCurrentSession().ok());
+            if matches!(cmd, Cmd::Sessions | Cmd::Follow(_)) || watch.is_none() {
+                let by_name = || picked.as_ref().and_then(|p| all.iter().find(|s| name(s) == *p).cloned());
+                let chosen = wanted.or_else(by_name).or_else(|| m.GetCurrentSession().ok());
                 let same = matches!((&watch, &chosen), (Some(w), Some(c)) if w.session == *c);
                 if !same {
                     watch = chosen.and_then(|c| Watch::new(c, &own).ok());
                     cmd = Cmd::Song;
+                }
+            }
+            if news {
+                let mut next: Vec<_> = transports.iter().filter_map(|p| p.state().ok()).collect();
+                if let Some(w) = &watch {
+                    let own = transports.iter().find(|p| p.session == w.session).or_else(|| transports.iter().find(|p| p.app == name(&w.session))).map(|p| p.key);
+                    next.iter_mut().for_each(|p| p.current = Some(p.key) == own);
+                }
+                if players != next {
+                    players = next;
+                    post_players(players.clone());
                 }
             }
             if let Some(w) = &watch {
