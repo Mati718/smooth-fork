@@ -162,9 +162,28 @@ pub fn own_shortcut<'a>(aumid: &str, shortcuts: &'a [Shortcut], apps: &[(&str, &
     (s.program.is_empty() && !s.file.is_empty() && !apps.iter().any(|a| a.0.eq_ignore_ascii_case(aumid))).then_some(&s.file)
 }
 
+/// When Windows brings back several windows and one of them stays on top of the others, the rest stays there with it for
+/// good, and hides whatever is opened next. `back` came back together, the one in front first; `tops` tells which
+/// stayed on top before. Returns those that should not, the one at the back first, so that they keep their order.
+pub fn stuck_on_top(back: &[isize], tops: &[(isize, bool)]) -> Vec<isize> {
+    let was = |h: &isize| tops.iter().find(|t| t.0 == *h).map(|t| t.1);
+    if !back.iter().any(|h| was(h) == Some(true)) {
+        return vec![];
+    }
+    back.iter().rev().filter(|h| was(h) == Some(false)).copied().collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn windows_that_were_not_on_top_do_not_stay_there() {
+        let tops = [(1, true), (2, false), (3, false), (4, true)];
+        assert_eq!(stuck_on_top(&[1, 2, 3], &tops), vec![3isize, 2]);
+        assert!(stuck_on_top(&[2, 3], &tops).is_empty(), "nobody to catch it from");
+        assert!(stuck_on_top(&[1, 4], &tops).is_empty(), "they were there before");
+        assert_eq!(stuck_on_top(&[1, 9, 2], &tops), vec![2isize], "of 9 nothing is known");
+    }
     fn s(v: &[&str]) -> Vec<String> {
         v.iter().map(|x| x.to_string()).collect()
     }

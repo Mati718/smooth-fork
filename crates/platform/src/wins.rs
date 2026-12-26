@@ -509,6 +509,15 @@ pub fn picture(h: isize, [l, t, r, b]: [i32; 4]) -> Option<(crate::image::Pixels
 pub fn maximized(h: isize) -> bool {
     unsafe { IsZoomed(hwnd(h)).as_bool() }
 }
+pub fn on_top(h: isize) -> bool {
+    unsafe { GetWindowLongW(hwnd(h), GWL_EXSTYLE) as u32 & WS_EX_TOPMOST.0 != 0 }
+}
+/// It no longer stays on top, but is in front of all that do not.
+pub fn let_down(h: isize) {
+    unsafe {
+        let _ = SetWindowPos(hwnd(h), Some(HWND_NOTOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS);
+    }
+}
 pub fn minimized(h: isize) -> bool {
     unsafe { IsIconic(hwnd(h)).as_bool() }
 }

@@ -63,6 +63,8 @@ pub enum Tick {
     Hop,
     /// A window that was minimised has reached its icon.
     Catch,
+    /// Windows that came back are all there.
+    Back,
     /// Pictures of windows run into the bar or out of it.
     Drained,
     Switcher,
@@ -221,6 +223,9 @@ pub struct App {
     starting: Vec<(String, usize, u32)>,
     /// Apps with a window on its way into their icon.
     catching: Vec<String>,
+    /// Which of the minimised windows stayed on top of the others, and which have come back just now.
+    tops: Vec<(isize, bool)>,
+    back: Vec<isize>,
     /// The icon that hopped last.
     hopped: Option<(String, Instant)>,
     pub switch_all: Vec<isize>,
@@ -329,6 +334,8 @@ impl App {
             tray_click: None,
             starting: vec![],
             catching: vec![],
+            tops: vec![],
+            back: vec![],
             hopped: None,
             switch_all: vec![],
             pasting: None,
@@ -522,6 +529,8 @@ impl App {
         if drained.is_some() {
             self.drained();
         }
+        self.tops.retain(|t| t.0 != h && wins::exists(t.0));
+        self.tops.push((h, wins::on_top(h)));
         if let Some(id) = self.st.owner.get(&h).cloned() {
             self.catch(&id, drained.map_or(FLIGHT, |t| t - 50));
         }
@@ -534,6 +543,8 @@ impl App {
     }
     fn unfold(&mut self, h: isize) {
         self.drained();
+        self.back.push(h);
+        self.later(Tick::Back, 500);
         let Some(id) = self.st.owner.get(&h).cloned() else { return };
         // A click on the icon has made it hop already.
         if !self.hopped.as_ref().is_some_and(|(o, t)| *o == id && t.elapsed() < Duration::from_millis(500)) {
@@ -686,6 +697,13 @@ impl App {
             }
             Tick::Hop => self.hop(),
             Tick::Drained => self.drained(),
+            Tick::Back => {
+                for h in smooth_core::tasks::stuck_on_top(&std::mem::take(&mut self.back), &self.tops) {
+                    if wins::on_top(h) {
+                        wins::let_down(h);
+                    }
+                }
+            }
             Tick::Catch => {
                 for id in std::mem::take(&mut self.catching) {
                     self.poke(&id, Poke::Catch);
