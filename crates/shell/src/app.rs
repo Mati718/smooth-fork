@@ -501,6 +501,11 @@ impl App {
         }
         self.check_focus();
         self.demand();
+        let hush = !self.st.cfg.alerts.windows_banners;
+        for s in self.screens.iter_mut().filter(|s| s.hushes != hush) {
+            s.hushes = hush;
+            win::full_screen(s.show, hush);
+        }
         self.publish_landings();
         crate::uia::publish(self);
     }

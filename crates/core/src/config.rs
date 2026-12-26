@@ -283,6 +283,8 @@ pub struct SearchCfg {
 #[serde(default)]
 pub struct Alerts {
     pub do_not_disturb: bool,
+    /// Let Windows show its own next to ours. If not, it is quiet because it takes our windows for a program in full screen.
+    pub windows_banners: bool,
     pub in_pill: bool,
     pub codes: bool,
     pub seconds: u32,
@@ -477,7 +479,7 @@ impl Default for SearchCfg {
 }
 impl Default for Alerts {
     fn default() -> Self {
-        Self { do_not_disturb: false, in_pill: true, codes: true, seconds: 6, agents: Agents::Off, shots: true, muted: vec![] }
+        Self { do_not_disturb: false, windows_banners: false, in_pill: true, codes: true, seconds: 6, agents: Agents::Off, shots: true, muted: vec![] }
     }
 }
 impl Default for Games {

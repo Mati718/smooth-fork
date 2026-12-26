@@ -183,6 +183,8 @@ pub struct Overlay {
     unseen: bool,
     /// Something is full screen here, and the edge belongs to it.
     kept_off: bool,
+    /// Windows takes us for a program in full screen, and shows no banners of its own.
+    pub hushes: bool,
     hide_at: Option<Instant>,
 }
 
@@ -249,6 +251,7 @@ impl Overlay {
             alone: false,
             unseen: false,
             kept_off: false,
+            hushes: false,
             hide_at: None,
         };
         win::visible(show, true);

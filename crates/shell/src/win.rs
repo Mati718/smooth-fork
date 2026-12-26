@@ -384,9 +384,7 @@ pub fn pair(x: i32, y: i32, w: i32, h: i32) -> Result<(isize, isize)> {
         let input = CreateWindowExW(common, CLASS, &HSTRING::from(smooth_core::APP), WS_POPUP, x, y, 1, 1, None, None, Some(hi.into()), None).inspect_err(|_| destroy(id(show)))?;
         SetWindowRgn(input, Some(CreateRectRgn(0, 0, 0, 0)), false);
         for h in [show, input] {
-            // They cover the whole screen, but are not a program in full screen. Without this mark Windows takes them for one,
-            // turns on "do not disturb" by itself, and notifications arrive without a sound.
-            let _ = SetPropW(h, w!("NonRudeHWND"), Some(HANDLE(1 as _)));
+            full_screen(id(h), false);
             let on = BOOL(1);
             use windows::Win32::Graphics::Dwm::*;
             let _ = DwmSetWindowAttribute(h, DWMWA_USE_HOSTBACKDROPBRUSH, &on as *const _ as _, 4);
@@ -394,6 +392,16 @@ pub fn pair(x: i32, y: i32, w: i32, h: i32) -> Result<(isize, isize)> {
             let _ = DwmSetWindowAttribute(h, DWMWA_EXCLUDED_FROM_PEEK, &on as *const _ as _, 4);
         }
         Ok((id(show), id(input)))
+    }
+}
+/// Ours cover the whole screen, but are not a program in full screen. Without this mark Windows takes them for one, turns
+/// on "do not disturb" by itself, and shows no banners and plays no sound for notifications.
+pub fn full_screen(h: isize, on: bool) {
+    unsafe {
+        let _ = match on {
+            true => RemovePropW(hwnd(h), w!("NonRudeHWND")).map(|_| ()),
+            false => SetPropW(hwnd(h), w!("NonRudeHWND"), Some(HANDLE(1 as _))),
+        };
     }
 }
 /// Move and resize a window without activating or redrawing it.
