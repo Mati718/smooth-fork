@@ -3,6 +3,13 @@
 To, co jest pod numerem wersji, staje się opisem jej wydania, a program pokazuje to przed aktualizacją. Zmiany z oryginalnego Smootha
 są w [CHANGELOG.md](CHANGELOG.md).
 
+## 0.6.0-10
+
+### Naprawione
+
+- Powiadomienie Windows nie miga już w rogu ekranu, zanim pojawi się w pigułce.
+- Gdy kilka powiadomień Windows czeka na odpowiedź, np. z Zabezpieczeń Windows, kolejne nie wyciąga ich wszystkich na ekran.
+
 ## 0.6.0-9
 
 ### Nowe

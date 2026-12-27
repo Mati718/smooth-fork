@@ -1,12 +1,12 @@
 //! Open windows: which there are, whose they are, and what can be done with them.
 use crate::image::{self, Pixels};
-use crate::util::{file_stem, hwnd, id, process_path, reg_keys, reg_text, text};
+use crate::util::{data_dir, file_stem, hwnd, id, process_path, reg_keys, reg_text, text};
 use crate::Post;
 use smooth_core::layout::land;
 use smooth_core::{rect, Rect};
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering::Relaxed};
 use std::time::{Duration, Instant};
 use windows::core::*;
 use windows::Win32::Foundation::*;
@@ -638,21 +638,80 @@ pub fn hide_bubble(h: isize) {
 }
 
 /// What Windows shows a notification in. The notification centre is as high as the screen, and next to nothing before
-/// it opens; a banner is not there yet either, but already as wide as it will be.
-fn banner_size(r: RECT, screen: RECT) -> bool {
+/// it opens; a banner is not there yet either, but already as wide as it will be. Those that wait for an answer pile up
+/// in it, so one that is `known` may be of any height.
+fn banner_size(r: RECT, screen: RECT, known: bool) -> bool {
     let (w, h) = (r.right - r.left, r.bottom - r.top);
-    w >= 200 && w * 2 < screen.right - screen.left && h * 3 < (screen.bottom - screen.top) * 2
+    w >= 200 && w * 2 < screen.right - screen.left && (known || h * 5 < (screen.bottom - screen.top) * 4)
+}
+/// The window that was one the last time. Windows keeps it for all that follow.
+static BANNER: AtomicIsize = AtomicIsize::new(0);
+static HIDE_BANNERS: AtomicBool = AtomicBool::new(false);
+fn is_toaster(h: HWND) -> bool {
+    let mut pid = 0;
+    unsafe { GetWindowThreadProcessId(h, Some(&mut pid)) };
+    class(h) == "Windows.UI.Core.CoreWindow" && process_path(pid).is_some_and(|p| file_stem(&p).eq_ignore_ascii_case("ShellExperienceHost"))
 }
 fn is_banner(h: HWND) -> bool {
     unsafe {
-        let (mut r, mut pid) = (RECT::default(), 0);
+        let mut r = RECT::default();
         let mut m = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
-        GetWindowThreadProcessId(h, Some(&mut pid));
-        class(h) == "Windows.UI.Core.CoreWindow"
+        let yes = class(h) == "Windows.UI.Core.CoreWindow"
             && GetWindowRect(h, &mut r).is_ok()
             && GetMonitorInfoW(MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST), &mut m).as_bool()
-            && banner_size(r, m.rcMonitor)
-            && process_path(pid).is_some_and(|p| file_stem(&p).eq_ignore_ascii_case("ShellExperienceHost"))
+            && banner_size(r, m.rcMonitor, BANNER.load(Relaxed) == id(h))
+            && is_toaster(h);
+        if yes {
+            BANNER.store(id(h), Relaxed);
+        }
+        yes
+    }
+}
+/// Which window has been made see-through, for whoever comes after us.
+fn banner_note() -> std::path::PathBuf {
+    data_dir().join("banner.txt")
+}
+/// Windows shows a banner first and tells about it then. However fast it is hidden, a quick screen has often drawn it
+/// once. So the window is see-through all the time, and hidden only to let clicks past it.
+fn veil(h: HWND, on: bool) {
+    unsafe {
+        if GetWindowLongPtrW(h, GWL_EXSTYLE) as u32 & WS_EX_LAYERED.0 != 0 && is_toaster(h) {
+            let _ = SetLayeredWindowAttributes(h, COLORREF(0), if on { 0 } else { 255 }, LWA_ALPHA);
+        }
+    }
+}
+/// Get a window ready for `veil`. Waits for Windows, so not for the thread that draws.
+fn prepare_veil(h: HWND) {
+    unsafe {
+        let style = GetWindowLongPtrW(h, GWL_EXSTYLE);
+        if style as u32 & WS_EX_LAYERED.0 == 0 && smooth_core::store::write_atomic(&banner_note(), id(h).to_string().as_bytes()).is_ok() {
+            SetWindowLongPtrW(h, GWL_EXSTYLE, style | WS_EX_LAYERED.0 as isize);
+            veil(h, false);
+        }
+    }
+}
+fn noted_banner() -> Option<HWND> {
+    let h = hwnd(std::fs::read_to_string(banner_note()).ok()?.trim().parse().ok()?);
+    is_toaster(h).then_some(h)
+}
+/// Whether banners are to be hidden as they come. What is on screen already goes too, unless something `rings`.
+pub fn hide_banners(on: bool, rings: bool) {
+    if HIDE_BANNERS.swap(on, Relaxed) != on {
+        let h = hwnd(BANNER.load(Relaxed));
+        // Behind the notification centre it is not on screen, though it says it is visible.
+        if on && unsafe { IsWindowVisible(h) }.as_bool() && !cloaked(h) {
+            if !rings {
+                banner(id(h), false);
+            }
+        } else {
+            veil(h, on);
+        }
+    }
+}
+/// After a run that did not get to do it.
+pub fn give_back_banners() {
+    if let Some(h) = noted_banner() {
+        veil(h, false);
     }
 }
 /// Hide a banner, or show it after all. Windows shows it again by itself for the next notification.
@@ -660,6 +719,7 @@ pub fn banner(h: isize, on: bool) {
     let h = hwnd(h);
     unsafe {
         if IsWindow(Some(h)).as_bool() && !cloaked(h) && is_banner(h) {
+            veil(h, !on);
             let _ = ShowWindowAsync(h, if on { SW_SHOWNA } else { SW_HIDE });
         }
     }
@@ -700,7 +760,15 @@ pub fn watch(post: Post<Change>) {
             return;
         }
         let what = match ev {
-            EVENT_OBJECT_UNCLOAKED | EVENT_OBJECT_SHOW if is_banner(h) => Change::Banner(id(h)),
+            EVENT_OBJECT_UNCLOAKED | EVENT_OBJECT_SHOW if is_banner(h) => {
+                // Here and not in the bar, which may be busy drawing.
+                if HIDE_BANNERS.load(Relaxed) {
+                    banner(id(h), false);
+                    prepare_veil(h);
+                    veil(h, HIDE_BANNERS.load(Relaxed));
+                }
+                Change::Banner(id(h))
+            }
             EVENT_SYSTEM_FOREGROUND => {
                 follow(h);
                 Change::Foreground
@@ -755,7 +823,13 @@ pub fn watch(post: Post<Change>) {
             }
         }
     }
+    if let Some(h) = noted_banner() {
+        // The one from before, so that not even the first notification is seen.
+        BANNER.store(id(h), Relaxed);
+    }
     crate::util::thread("windows", move || unsafe {
+        // It has next to nothing to do, but that must not wait for a program that keeps the processor busy.
+        let _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL);
         POST.set(Some(post));
         for (a, b) in [
             (EVENT_OBJECT_CLOAKED, EVENT_OBJECT_UNCLOAKED),
@@ -847,10 +921,14 @@ mod tests {
     #[test]
     fn a_banner_is_not_the_notification_centre() {
         let (screen, r) = (RECT { left: 0, top: 0, right: 2560, bottom: 1440 }, |left, top, right, bottom| RECT { left, top, right, bottom });
-        assert!(banner_size(r(2164, 1440, 2560, 1440), screen), "before it comes out");
-        assert!(banner_size(r(2164, 1240, 2560, 1440), screen) && banner_size(r(2164, 740, 2560, 1440), screen), "one, and three of them");
-        assert!(!banner_size(r(2200, 62, 2560, 1440), screen), "the notification centre");
-        assert!(!banner_size(r(2560, 62, 2561, 63), screen), "the same, before it opens");
+        let size = |r| banner_size(r, screen, false);
+        assert!(size(r(2164, 1440, 2560, 1440)), "before it comes out");
+        assert!(size(r(2164, 1240, 2560, 1440)) && size(r(2164, 740, 2560, 1440)), "one, and three of them");
+        assert!(size(r(2164, 442, 2560, 1440)), "three that wait for an answer, and a new one");
+        assert!(!size(r(2200, 62, 2560, 1440)), "the notification centre");
+        assert!(!size(r(2560, 62, 2561, 63)), "the same, before it opens");
+        assert!(banner_size(r(2164, 40, 2560, 1440), screen, true), "one we know, as high as it gets");
+        assert!(!banner_size(r(0, 0, 2560, 1440), screen, true));
     }
     #[test]
     fn a_bubble_is_small() {

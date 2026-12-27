@@ -44,6 +44,7 @@ pub fn watch(pid: u32) {
     // The next copy may be there already. It looks after the taskbar itself.
     if !running() {
         taskbar::restore();
+        smooth_platform::wins::give_back_banners();
         smooth_platform::quiet::give_back(Duration::from_secs(5));
     }
     let second = Duration::from_secs(1);

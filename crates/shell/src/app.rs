@@ -460,8 +460,14 @@ impl App {
         self.leave();
     }
 
+    /// Whether the pill says what Windows would. Only when it is there to do so.
+    fn instead_of_banner(&self) -> bool {
+        let there = !self.game && self.banner.1.is_none_or(|t| t.elapsed() > RINGS) && self.screens.iter().any(|s| !self.covered.contains(&s.m.id));
+        there && !self.st.cfg.alerts.windows_banners && self.to.notes.is_some() && !self.st.notes_denied
+    }
     /// Repaint what changed and find out when something happens next.
     fn settle(&mut self) -> Option<Instant> {
+        wins::hide_banners(self.instead_of_banner(), self.st.notes.iter().any(|n| n.rings));
         if self.dirty != 0 {
             self.aside();
             let dirty = std::mem::take(&mut self.dirty);
@@ -1136,10 +1142,8 @@ impl App {
                 }
             }
             Msg::Windows(wins::Change::Banner(h)) => {
-                // Only when the pill is there to say it.
-                let there = !self.game && self.banner.1.is_none_or(|t| t.elapsed() > RINGS) && self.screens.iter().any(|s| !self.covered.contains(&s.m.id));
-                if there && !self.st.cfg.alerts.windows_banners && self.to.notes.is_some() && !self.st.notes_denied {
-                    self.banner.0 = h;
+                self.banner.0 = h;
+                if self.instead_of_banner() {
                     wins::banner(h, false);
                 }
                 self.to.notes(notify::Cmd::Look);
@@ -1984,6 +1988,7 @@ impl App {
                 if self.st.notes.iter().any(|n| n.rings && new.contains(&n.id)) {
                     // To answer a call or to stop an alarm takes the buttons of Windows.
                     self.banner.1 = Some(Instant::now());
+                    wins::hide_banners(false, false);
                     wins::banner(self.banner.0, true);
                 }
                 let fresh: Vec<_> = self.st.notes.iter().filter(|n| new.contains(&n.id) && !self.st.cfg.alerts.muted.contains(&n.aumid)).cloned().collect();
@@ -2377,6 +2382,7 @@ impl App {
         self.quit = true;
     }
     fn leave(&mut self) {
+        wins::hide_banners(false, false);
         self.screen_time();
         self.save();
         audio::stop_listening();
