@@ -480,6 +480,17 @@ impl Default for SearchCfg {
         Self { engine: Engine::Google, files: true, recent: true, all_apps: true }
     }
 }
+impl Alerts {
+    /// Shown without a sound, or not shown at all: one switches the other off, or what was asked for last would not happen.
+    pub fn toggle_silent(&mut self) {
+        self.silent ^= true;
+        self.do_not_disturb &= !self.silent;
+    }
+    pub fn toggle_quiet(&mut self) {
+        self.do_not_disturb ^= true;
+        self.silent &= !self.do_not_disturb;
+    }
+}
 impl Default for Alerts {
     fn default() -> Self {
         Self { do_not_disturb: false, silent: false, windows_banners: false, in_pill: true, codes: true, seconds: 6, agents: Agents::Off, shots: true, muted: vec![] }
@@ -551,6 +562,10 @@ impl Config {
         self.home.notifications || self.alerts.in_pill || self.alerts.codes
     }
     pub fn repair(&mut self) {
+        if self.alerts.silent {
+            // Both could be on in 0.6.0-7. The silent one was new there, so it is the one that was wanted.
+            self.alerts.do_not_disturb = false;
+        }
         // A language this version does not have, from a newer one or a typo, follows the system.
         if crate::i18n::find(&self.general.language).is_none() {
             self.general.language = crate::i18n::AUTO.into();
@@ -658,6 +673,22 @@ mod tests {
             assert_eq!(c.bar.order.iter().filter(|i| **i == must).count(), 1);
         }
         assert_eq!(Config::parse("not toml ["), Config::default());
+    }
+    #[test]
+    fn silent_and_quiet_exclude_each_other() {
+        let mut a = Alerts::default();
+        let now = |a: &Alerts| (a.silent, a.do_not_disturb);
+        a.toggle_quiet();
+        assert_eq!(now(&a), (false, true));
+        a.toggle_silent();
+        assert_eq!(now(&a), (true, false), "they are shown again");
+        a.toggle_quiet();
+        assert_eq!(now(&a), (false, true));
+        a.toggle_quiet();
+        assert_eq!(now(&a), (false, false), "and not back to the other one");
+        let both = Config::parse("[alerts]\nsilent = true\ndo_not_disturb = true\n");
+        assert_eq!(now(&both.alerts), (true, false));
+        assert_eq!(now(&Config::parse("[alerts]\ndo_not_disturb = true\n").alerts), (false, true));
     }
     #[test]
     fn limits_count_up_unless_told_otherwise() {

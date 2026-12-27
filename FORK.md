@@ -3,6 +3,13 @@
 To, co jest pod numerem wersji, staje się opisem jej wydania, a program pokazuje to przed aktualizacją. Zmiany z oryginalnego Smootha
 są w [CHANGELOG.md](CHANGELOG.md).
 
+## 0.6.0-8
+
+### Naprawione
+
+- „Cisza” zawsze pokazuje powiadomienia w pigułce. Wcześniej, gdy było też włączone „Nie przeszkadzać”, nie było ich widać. Teraz włączenie
+  jednego wyłącza drugie.
+
 ## 0.6.0-7
 
 ### Nowe

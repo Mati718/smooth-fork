@@ -356,8 +356,8 @@ fn rows(l: &mut List, p: Page) {
         }
         Page::Alerts => {
             l.section(tr("Notifications"));
-            l.toggle(tr("Quiet"), tr("Notifications come, but without the sound of Windows"), cfg.alerts.silent, |c| c.alerts.silent ^= true);
-            l.toggle(tr("Do not disturb"), tr("New ones wait quietly in the home panel"), cfg.alerts.do_not_disturb, |c| c.alerts.do_not_disturb ^= true);
+            l.toggle(tr("Quiet"), tr("Notifications come, but without the sound of Windows"), cfg.alerts.silent, |c| c.alerts.toggle_silent());
+            l.toggle(tr("Do not disturb"), tr("New ones wait quietly in the home panel"), cfg.alerts.do_not_disturb, |c| c.alerts.toggle_quiet());
             l.toggle(tr("Banners of Windows"), tr("Next to those in the pill. Calls and alarms always show"), cfg.alerts.windows_banners, |c| c.alerts.windows_banners ^= true);
             l.toggle(tr("Show in the pill"), "", cfg.alerts.in_pill, |c| c.alerts.in_pill ^= true);
             l.pick(tr("For how long"), "", picks!(cfg.alerts.seconds, alerts.seconds; tr("4 s") => 4, tr("6 s") => 6, tr("10 s") => 10, tr("20 s") => 20));
