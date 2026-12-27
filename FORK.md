@@ -3,6 +3,12 @@
 To, co jest pod numerem wersji, staje się opisem jej wydania, a program pokazuje to przed aktualizacją. Zmiany z oryginalnego Smootha
 są w [CHANGELOG.md](CHANGELOG.md).
 
+## 0.6.0-5
+
+### Lepsze
+
+- Po zmianie wielkości ikon na pasku odstępy między nimi się dopasowują: małe nie stoją już daleko od siebie, a duże nie są ściśnięte.
+
 ## 0.6.0-4
 
 ### Nowe

@@ -13,7 +13,11 @@ use smooth_core::{rect, Rect};
 
 pub const H: f32 = 40.0;
 pub const PILL_H: f32 = 46.0;
-pub const SLOT: f32 = 42.0;
+/// The room an app takes. It goes along with the size of the icons, or small ones would stand far apart and large ones
+/// close together. Between small ones there is a little less, to look the same.
+pub fn slot(icon: f32) -> f32 {
+    (icon + (3.0 + icon / 2.0).min(16.0)).round()
+}
 /// Free space at both ends of an island.
 const SIDE: f32 = 12.0;
 /// The sprite of the mark, among those of the apps.
@@ -545,9 +549,10 @@ pub fn level_color(c: &Palette, level: u8) -> Color {
 fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
     let c = f.c;
     let icon = st.cfg.bar.icon_size;
+    let slot = slot(icon);
     f.gap(5.0);
-    f.add(SLOT, |ui, r| {
-        let a = r.center(36.0, 32.0);
+    f.add(slot, |ui, r| {
+        let a = r.center(slot - 6.0, 32.0);
         ui.out.sprites.push(Sprite { key: START.into(), r: a.center(icon, icon), draw: Drawn::Mark, magnify: true });
         let s = ui.spot(a, tr("Start"), 11.0, Act::Toggle(What::Start));
         s.alt = Act::Open(What::Menu(Menu::Power));
@@ -556,12 +561,12 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
     let tasks = st.tasks_on(ctx.monitor);
     let n = tasks.len().min(ctx.apps);
     for t in &tasks[..n] {
-        f.add(SLOT, |ui, r| {
+        f.add(slot, |ui, r| {
             let name = st.app_name(&t.id);
             let on = t.windows.contains(&st.active);
             let alert = st.alert(t);
             let open = if t.windows.is_empty() { String::new() } else { format!(", {}", plural(t.windows.len() as u64, "window", "windows")) };
-            let s = ui.spot(r.center(38.0, 34.0), &format!("{name}{open}"), 11.0, Act::App(t.id.clone()));
+            let s = ui.spot(r.center(slot - 4.0, 34.0), &format!("{name}{open}"), 11.0, Act::App(t.id.clone()));
             s.alt = Act::Open(What::Menu(Menu::App(t.id.clone())));
             s.tip = Some(name.clone());
             s.drag = Some(t.id.clone());
@@ -594,10 +599,10 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
         });
     }
     if n < tasks.len() {
-        f.add(SLOT, |ui, r| {
+        f.add(slot, |ui, r| {
             let alert = tasks[n..].iter().any(|t| st.alert(t));
             ui.p.icon(g::MORE, r, 16.0, if alert { c.warn } else { c.dim });
-            ui.spot(r.center(36.0, 32.0), tr("More apps"), 11.0, Act::Toggle(What::Widget(Island::Apps)));
+            ui.spot(r.center(slot - 6.0, 32.0), tr("More apps"), 11.0, Act::Toggle(What::Widget(Island::Apps)));
         });
     }
     f.gap(5.0);
@@ -866,6 +871,18 @@ mod tests {
         assert!(matches!(whole(&st, Island::ShowDesktop), Some((_, Act::ShowDesktop))));
     }
 
+    #[test]
+    fn apps_stand_as_far_apart_whatever_their_size() {
+        use smooth_core::config::Bar;
+        assert_eq!(super::slot(26.0), 42.0, "as it always was");
+        let sizes: Vec<f32> = (Bar::ICON_SIZE_MIN as i32..=Bar::ICON_SIZE_MAX as i32).map(|i| i as f32).collect();
+        assert!(sizes.windows(2).all(|s| super::slot(s[1]) > super::slot(s[0])), "every step shows");
+        for i in sizes {
+            let gap = super::slot(i) - i;
+            assert!((11.0..=16.0).contains(&gap) && gap < i * 0.75, "{gap} beside {i}");
+            assert!(super::slot(i) >= 16.0 + 8.0, "the line under the active one fits");
+        }
+    }
     #[test]
     fn codes_are_split_in_half() {
         assert_eq!(super::spaced("482913"), "482 913");

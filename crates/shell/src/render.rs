@@ -27,7 +27,7 @@ use std::time::{Duration, Instant};
 use windows::core::Result;
 use windows::Win32::System::WinRT::*;
 
-/// `what out.png [light] [en|pl|ru|…] [scale=1.5] [wall=picture.jpg] [accent=#rrggbb] [shadow] [tint=#rrggbb] [amount=0.4] [rings] [only=cpu,memory,disk]`
+/// `what out.png [light] [en|pl|ru|…] [scale=1.5] [wall=picture.jpg] [accent=#rrggbb] [shadow] [tint=#rrggbb] [amount=0.4] [icons=26] [rings] [only=cpu,memory,disk]`
 /// With an accent the picture is used as it is, so that several views can be put back into one scene.
 pub fn run(args: &[String]) -> Result<()> {
     unsafe {
@@ -44,6 +44,9 @@ pub fn run(args: &[String]) -> Result<()> {
         st.cfg.look.tint_colour = val("tint").unwrap_or_default().into();
         if let Some(a) = val("amount").and_then(|a| a.parse().ok()) {
             st.cfg.look.tint_amount = a;
+        }
+        if let Some(i) = val("icons").and_then(|i| i.parse().ok()) {
+            st.cfg.bar.icon_size = i;
         }
         if has("rings") {
             st.cfg.system.style = smooth_core::config::SystemStyle::Rings;
