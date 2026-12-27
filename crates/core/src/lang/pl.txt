@@ -605,3 +605,4 @@ Asks the Codex on this PC, which uses its own sign-in = Pyta Codex na tym komput
 Gave no limits. Sign in with: codex login = Brak limitów. Zaloguj się: codex login
 Codex was not found on this computer = Nie znaleziono Codexa na tym komputerze
 Notifications come, but without the sound of Windows = Powiadomienia przychodzą, ale bez dźwięku Windows
+One week = Tylko tydzień

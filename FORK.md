@@ -3,6 +3,14 @@
 To, co jest pod numerem wersji, staje się opisem jej wydania, a program pokazuje to przed aktualizacją. Zmiany z oryginalnego Smootha
 są w [CHANGELOG.md](CHANGELOG.md).
 
+## 0.6.0-9
+
+### Nowe
+
+- Kalendarz ma guzik, który rozwija go z tygodnia na cały miesiąc i z powrotem. Na niskim ekranie listy nad nim ustępują mu miejsca.
+- Mikser głośności rozszerza się tak, żeby pokazać wszystkie programy bez przewijania. Tak samo strona „Dźwięk”. Przewija się dopiero,
+  gdy lista nie mieści się na ekranie.
+
 ## 0.6.0-8
 
 ### Naprawione

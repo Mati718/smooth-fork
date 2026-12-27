@@ -15,6 +15,8 @@ const TILE: f32 = 58.0;
 const TILES: f32 = 3.0 * TILE + 2.0 * 8.0 + 12.0;
 /// Empty space under the last program with sound, which would add to the edge of the panel.
 const SLACK: f32 = 10.0;
+/// The name over the mixer.
+const NAME: f32 = 28.0;
 
 fn tray(st: &State) -> Vec<usize> {
     st.tray.iter().enumerate().filter(|(_, i)| i.available()).map(|(i, _)| i).collect()
@@ -55,16 +57,29 @@ fn brightness_never_controls_a_different_screen() {
     assert_eq!(brightness(&st, ctx).unwrap().level, 0.3);
 }
 
+/// What is under the volume: the tiles, or a mixer as long as its list. It never takes less than the tiles, so a few programs move nothing.
+fn middle(st: &State) -> f32 {
+    if st.mixer {
+        TILES.max(NAME + session_height(st) + 12.0 - SLACK)
+    } else {
+        TILES
+    }
+}
+/// The tray and the last row.
+fn below(st: &State) -> f32 {
+    let n = tray(st).len().div_ceil(TRAY_COLS) as f32;
+    36.0 + if n > 0.0 { 28.0 + n * 42.0 + 8.0 } else { 0.0 }
+}
+
 pub fn size(st: &State, ctx: Ctx, q: Quick) -> (f32, f32) {
     let h = match q {
         Quick::Main => {
             let sliders = 1.0 + brightness(st, ctx).is_some() as u8 as f32;
-            let n = tray(st).len().div_ceil(TRAY_COLS) as f32;
-            PAD * 2.0 + 2.0 * 62.0 + 8.0 + 12.0 + sliders * 48.0 + TILES + if n > 0.0 { 28.0 + n * 42.0 + 8.0 } else { 0.0 } + 36.0
+            PAD * 2.0 + 2.0 * 62.0 + 8.0 + 12.0 + sliders * 48.0 + middle(st) + below(st)
         }
         Quick::Wifi | Quick::Bluetooth => 440.0,
         Quick::Tray => (PAD * 2.0 + 48.0 + tray(st).len().max(1) as f32 * 46.0).min(500.0),
-        Quick::Sound => (PAD * 2.0 + 48.0 + 28.0 + st.sound.devices.len() as f32 * 44.0 + 44.0 + session_height(st) - SLACK).min(620.0),
+        Quick::Sound => PAD * 2.0 + 48.0 + 28.0 + st.sound.devices.len() as f32 * 44.0 + 44.0 + session_height(st) - SLACK,
         Quick::Power => PAD * 2.0 + 48.0 + if st.battery.is_some() { 76.0 } else { 0.0 } + if st.mode.is_some() { 28.0 + 40.0 + 12.0 } else { 0.0 } + 28.0 + st.plans.len() as f32 * 42.0 + 44.0,
     };
     (W, h.min(ctx.h - 24.0))
@@ -209,12 +224,12 @@ fn main(ui: &mut Ui, mut a: Rect) {
     toggle.role = Role::Toggle(st.mixer);
     toggle.tip = Some(label.into());
 
-    // Use the tile area so the volume control and the tray stay under the pointer.
-    let mut tiles = a.cut_top(TILES);
+    // On a screen too low for the whole list, the list gives way and not what is under it.
+    let mut tiles = a.cut_top(if st.mixer { middle(st).min(a.h - below(st)) } else { TILES });
     if st.mixer {
-        ui.text(label, tiles.cut_top(28.0).inset(4.0, 0.0), 12.5, 600, c.dim);
+        ui.text(label, tiles.cut_top(NAME).inset(4.0, 0.0), 12.5, 600, c.dim);
         tiles.cut_bottom(12.0);
-        ui.out.body = Some((tiles, session_height(st)));
+        ui.out.body = Some((tiles, session_height(st) - SLACK));
     } else {
         shortcuts(ui, tiles);
     }
@@ -443,7 +458,10 @@ pub fn body(ui: &mut Ui, q: Quick) {
             a.cut_top(4.0);
             sessions(ui, a);
         }
-        Quick::Main if st.mixer => sessions(ui, a),
+        Quick::Main if st.mixer => {
+            a.h += SLACK;
+            sessions(ui, a)
+        }
         _ => {}
     }
 }
@@ -489,16 +507,22 @@ mod tests {
     use super::*;
 
     #[test]
-    fn mixer_keeps_volume_and_tray_in_place() {
+    fn the_mixer_is_as_long_as_its_list() {
         let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
         let mut st = State::new(Default::default(), look);
         let ctx = Ctx { apps: 10, monitor: 1, w: 1920.0, h: 1080.0 };
         let closed = size(&st, ctx, Quick::Main);
         st.mixer = true;
-        assert_eq!(size(&st, ctx, Quick::Main), closed);
-        assert_eq!(session_height(&st), 56.0);
-        st.sound.sessions = vec![smooth_platform::audio::Session { exe: String::new(), volume: 0.5, muted: false, playing: true }; 10];
-        assert_eq!(size(&st, ctx, Quick::Main), closed);
-        assert_eq!(session_height(&st), 560.0);
+        let programs = |n| vec![smooth_platform::audio::Session { exe: String::new(), volume: 0.5, muted: false, playing: true }; n];
+        for n in 0..=3 {
+            st.sound.sessions = programs(n);
+            assert_eq!(size(&st, ctx, Quick::Main), closed, "{n} programs fit where the tiles were");
+        }
+        st.sound.sessions = programs(8);
+        let open = size(&st, ctx, Quick::Main).1;
+        assert_eq!(open - closed.1, NAME + 8.0 * 56.0 - SLACK + 12.0 - TILES, "all of them without scrolling");
+        st.sound.sessions = programs(40);
+        assert_eq!(size(&st, ctx, Quick::Main).1, ctx.h - 24.0, "and never off the screen");
+        assert_eq!(size(&st, ctx, Quick::Sound).1, ctx.h - 24.0);
     }
 }

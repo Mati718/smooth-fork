@@ -39,19 +39,26 @@ fn agenda_height(st: &State) -> f32 {
     }
 }
 
-pub fn size(st: &State, ctx: Ctx) -> (f32, f32) {
+fn height(st: &State, lists: bool) -> f32 {
     let h = &st.cfg.home;
     let mut y = PAD + 50.0 + 12.0;
     if h.timer {
         y += 52.0 + 10.0;
     }
-    if tab(st).is_some() {
+    if lists {
         y += 36.0 + 10.0 + LIST + 10.0;
     }
     if h.calendar {
         y += 34.0 + 22.0 + weeks(st) as f32 * 40.0 + 8.0 + agenda_height(st) + 8.0 + 40.0 + PAD - 4.0;
     }
-    (W, y.min(ctx.h - 24.0))
+    y
+}
+/// The lists make room for the whole month on a screen too low for both.
+fn lists(st: &State, ctx: Ctx) -> Option<Tab> {
+    tab(st).filter(|_| !(st.cfg.home.calendar && st.month) || height(st, true) <= ctx.h - 24.0)
+}
+pub fn size(st: &State, ctx: Ctx) -> (f32, f32) {
+    (W, height(st, lists(st, ctx).is_some()).min(ctx.h - 24.0))
 }
 
 pub fn draw(ui: &mut Ui) {
@@ -82,7 +89,7 @@ pub fn draw(ui: &mut Ui) {
         timer(ui, a.cut_top(52.0));
         a.cut_top(10.0);
     }
-    if let Some(on) = tab(st) {
+    if let Some(on) = lists(st, ui.ctx) {
         let items: Vec<_> = tabs(st)
             .into_iter()
             .map(|t| {
@@ -445,14 +452,17 @@ fn calendar(ui: &mut Ui, mut a: Rect) {
     let step = |n: i64| Act::Day(if st.month { st.day.add_months(n as i32) } else { st.day.add(n * 7) });
     ui.icon_button(head.cut_right(30.0).center(28.0, 28.0), g::RIGHT, tr("Later"), step(1));
     ui.icon_button(head.cut_right(30.0).center(28.0, 28.0), g::LEFT, tr("Earlier"), step(-1));
+    let whole = tr("Whole month");
+    let grow = ui.icon_button(head.cut_right(30.0).center(28.0, 28.0), if st.month { g::SHRINK } else { g::GROW }, whole, Act::Month);
+    grow.role = Role::Toggle(st.month);
+    grow.tip = Some(if st.month { tr("One week") } else { whole }.into());
     if st.day != today {
         ui.button(head.cut_right(68.0).inset(2.0, 3.0), None, tr("Today"), Kind::Normal, Act::Day(today));
     }
     let title = smooth_core::i18n::month_year(st.day);
-    let w = ui.p.measure(&title, 14.0, 600) + 34.0;
-    let mut t = head.cut_left(w);
-    ui.spot(t.inset(-4.0, 3.0), tr("Whole month"), 9.0, Act::Month).role = Role::Toggle(st.month);
-    ui.p.icon(g::DOWN, t.cut_right(20.0), 10.0, c.dim);
+    let w = ui.p.measure(&title, 14.0, 600) + 6.0;
+    let t = head.cut_left(w);
+    ui.spot(t.inset(-4.0, 3.0), whole, 9.0, Act::Month).role = Role::Toggle(st.month);
     ui.text(&title, t, 14.0, 600, c.text);
 
     let first = if st.month { smooth_core::date::Date::new(st.day.y, st.day.m, 1) } else { st.day }.week_start(monday);
@@ -514,4 +524,29 @@ fn calendar(ui: &mut Ui, mut a: Rect) {
     a.cut_top(8.0);
     let hint = if st.day == today { tr("Add to today: lunch 13:00") } else { tr("Add to this day: lunch 13:00") };
     ui.field(a.cut_top(40.0), Field::Agenda, hint, Some(g::ADD), 13.0);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_whole_month_fits_any_screen() {
+        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
+        let mut st = State::new(Default::default(), look);
+        // Six weeks, the most there can be.
+        st.day = smooth_core::date::Date::new(2026, 8, 31);
+        st.cfg.general.week_starts_monday = true;
+        let ctx = |h| Ctx { apps: 10, monitor: 1, w: 1920.0, h };
+        let week = size(&st, ctx(1080.0)).1;
+        assert!(lists(&st, ctx(720.0)).is_some(), "one week leaves the lists where they are");
+        st.month = true;
+        assert_eq!(weeks(&st), 6);
+        assert_eq!(size(&st, ctx(1080.0)).1, week + 200.0, "room for both");
+        assert!(lists(&st, ctx(1080.0)).is_some());
+        for h in [720.0, 768.0] {
+            assert!(lists(&st, ctx(h)).is_none());
+            assert_eq!(size(&st, ctx(h)).1, height(&st, false), "nothing is cut off");
+        }
+    }
 }

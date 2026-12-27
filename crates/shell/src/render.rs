@@ -245,10 +245,13 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             What::Quick(Quick::Wifi)
         }
         "bluetooth" => What::Quick(Quick::Bluetooth),
-        "mixer" | "mixer-empty" => {
+        "mixer" | "mixer-empty" | "mixer-long" => {
             st.mixer = true;
             if name == "mixer-empty" {
                 st.sound.sessions.clear();
+            }
+            if name == "mixer-long" {
+                st.sound.sessions = [st.sound.sessions.clone(), st.sound.sessions.clone(), st.sound.sessions.clone()].concat();
             }
             What::Quick(Quick::Main)
         }
