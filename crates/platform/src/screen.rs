@@ -53,6 +53,8 @@ impl Eye {
                         Some(&mut dc),
                     )?;
                     let (Some(dev), Some(dc)) = (dev, dc) else { return Err(Error::empty()) };
+                    // Others draw with it while we look.
+                    let _ = dc.cast::<ID3D11Multithread>()?.SetMultithreadProtected(true);
                     let dup = out.cast::<IDXGIOutput1>()?.DuplicateOutput(&dev)?;
                     let mode = dup.GetDesc().ModeDesc;
                     if mode.Format != DXGI_FORMAT_B8G8R8A8_UNORM {
@@ -66,6 +68,13 @@ impl Eye {
             }
             Err(Error::empty())
         }
+    }
+    /// The graphics card this screen hangs on, for use by several threads.
+    pub fn device(&self) -> &ID3D11Device {
+        &self.dev
+    }
+    pub fn size(&self) -> (u32, u32) {
+        self.size
     }
     /// Take over what has changed since the last time.
     fn look(&mut self, wait: u32) -> Result<()> {

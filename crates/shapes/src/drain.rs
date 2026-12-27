@@ -1,5 +1,7 @@
-//! A window that runs into its icon like water down a drain: where each strip of it is, and when.
-use crate::{rect, Rect};
+//! A window that runs into its icon like water down a drain: where each part of it is, and when.
+#[cfg(test)]
+use crate::rect;
+use crate::Rect;
 
 /// How long all of it takes, in milliseconds. A large window takes a little longer, see `late`.
 const TIME: f32 = 520.0;
@@ -28,6 +30,19 @@ pub struct Funnel {
     late: f32,
 }
 
+/// The funnel at one moment. A line of the window `d` from its far edge is at `d + shift`, but no further than `last`.
+/// There the window has narrowed towards the icon by `smooth(line / way) * formed`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Pose {
+    pub window: Rect,
+    pub icon: Rect,
+    pub up: bool,
+    pub way: f32,
+    pub shift: f32,
+    pub last: f32,
+    pub formed: f32,
+}
+
 impl Funnel {
     /// `None` when there is no way to run: the icon has to lie beyond the far edge of the window.
     pub fn new(window: Rect, icon: Rect, up: bool) -> Option<Funnel> {
@@ -53,21 +68,31 @@ impl Funnel {
     pub fn hide(&self) -> (f32, f32) {
         (self.window.cx(), if self.up { self.window.bottom() - 3.0 } else { self.window.y + 3.0 })
     }
-    /// How far a line has come that began `d` from the far edge.
-    fn line(&self, d: f32, ms: f32) -> f32 {
-        let form = self.formed(ms);
+    /// Where all of it is after so many milliseconds.
+    pub fn pose(&self, ms: f32) -> Pose {
+        let formed = self.formed(ms);
         let fall = ((ms - self.late - FALL) / (TIME - FALL)).clamp(0.0, 1.0).powf(1.7);
         // A window can reach past its icon. That part is drawn back while the funnel forms.
-        let end = self.way + (self.window.h - self.way).max(0.0) * (1.0 - form);
-        (d + fall * self.way).min(end)
+        let last = self.way + (self.window.h - self.way).max(0.0) * (1.0 - formed);
+        Pose { window: self.window, icon: self.icon, up: self.up, way: self.way, shift: fall * self.way, last, formed }
+    }
+}
+
+/// What the graphics card does with a pose, the other way round.
+#[cfg(test)]
+impl Funnel {
+    /// How far a line has come that began `d` from the far edge.
+    fn line(&self, d: f32, ms: f32) -> f32 {
+        let p = self.pose(ms);
+        (d + p.shift).min(p.last)
     }
     /// The left edge and the width of the funnel at a distance from the far edge.
     fn width(&self, d: f32, ms: f32) -> (f32, f32) {
-        let k = smooth(d / self.way) * self.formed(ms);
+        let k = smooth(d / self.way) * self.pose(ms).formed;
         (self.window.x + (self.icon.x - self.window.x) * k, self.window.w + (self.icon.w - self.window.w) * k)
     }
     /// Where the part between two heights of the window is after so many milliseconds.
-    pub fn strip(&self, from: f32, to: f32, ms: f32) -> Rect {
+    fn strip(&self, from: f32, to: f32, ms: f32) -> Rect {
         let (a, b) = if self.up { (self.window.h - to, self.window.h - from) } else { (from, to) };
         let (a, b) = (self.line(a, ms), self.line(b, ms));
         let (x, w) = self.width((a + b) / 2.0, ms);

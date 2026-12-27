@@ -11,7 +11,7 @@
 //! program goes at its own pace: a window can be asked about before those that lie on it, and come back before them. Of
 //! more than ten, some are never asked about.
 use crate::win::Landing;
-use smooth_compose::{Bitmap, Drain, Gfx, Still};
+use smooth_compose::{Bitmap, Drain, Gfx, Picture, Stage, Still, Tools};
 use smooth_core::drain::{mend, on_it, seen, Fate, Funnel};
 use smooth_core::rect;
 use smooth_platform::image::Pixels;
@@ -69,19 +69,15 @@ struct Rise {
     radius: f32,
     /// It stays on top of the others, so we have to stay above it: these windows do.
     top: Option<[isize; 2]>,
-    host: ContainerVisual,
-    slot: ContainerVisual,
+    /// The screen it is on.
+    id: isize,
     /// Gone as soon as the picture lies over all of the real one.
     floor: Option<Still>,
     rx: Receiver<Pixels>,
     since: Instant,
     drain: Option<Drain>,
 }
-impl Drop for Rise {
-    fn drop(&mut self) {
-        let _ = self.host.Children().and_then(|c| c.Remove(&self.slot));
-    }
-}
+
 struct Known {
     h: isize,
     stand: Stand,
@@ -92,12 +88,15 @@ struct Known {
     /// Where the real one goes, if a picture runs down in its place.
     hides: Option<Landing>,
 }
+/// What a screen has to be prepared with.
+type Ready = (Eye, Tools);
 struct State {
     gfx: Rc<Gfx>,
     places: Vec<Place>,
     up: bool,
     eyes: HashMap<isize, Eye>,
-    opening: HashMap<isize, (Receiver<Option<Eye>>, Instant)>,
+    opening: HashMap<isize, (Receiver<Option<Ready>>, Instant)>,
+    stages: HashMap<isize, Stage>,
     /// The open windows and where they are, front to back.
     pile: Vec<Known>,
     /// Counts the times that windows went together, and when the last one of them did.
@@ -145,6 +144,7 @@ pub fn keep(gfx: &Rc<Gfx>, places: Vec<Place>, up: bool, known: &[isize]) {
             up,
             eyes: HashMap::new(),
             opening: HashMap::new(),
+            stages: HashMap::new(),
             pile: vec![],
             round: 0,
             last: None,
@@ -160,14 +160,18 @@ pub fn keep(gfx: &Rc<Gfx>, places: Vec<Place>, up: bool, known: &[isize]) {
         s.up = up;
         let now = Instant::now();
         s.eyes.retain(|id, _| places.iter().any(|p| p.m.id == *id));
-        for id in places.iter().map(|p| p.m.id) {
-            if s.eyes.contains_key(&id) {
+        s.stages.retain(|id, stage| places.iter().any(|p| p.m.id == *id && stage.is_on(&p.host)));
+        for (id, host) in places.iter().map(|p| (p.m.id, &p.host)) {
+            if s.eyes.contains_key(&id) && s.stages.contains_key(&id) {
                 continue;
             }
             match s.opening.get(&id) {
                 Some((rx, since)) => match rx.try_recv() {
-                    Ok(Some(e)) => {
-                        s.eyes.insert(id, e);
+                    Ok(Some((eye, tools))) => {
+                        s.eyes.insert(id, eye);
+                        if let (false, Ok(stage)) = (s.stages.contains_key(&id), Stage::new(gfx, host, tools)) {
+                            s.stages.insert(id, stage);
+                        }
                         s.opening.remove(&id);
                     }
                     _ if now - *since > AGAIN => drop(s.opening.remove(&id)),
@@ -176,7 +180,7 @@ pub fn keep(gfx: &Rc<Gfx>, places: Vec<Place>, up: bool, known: &[isize]) {
                 None => {
                     let (tx, rx) = channel();
                     // It takes a while, and the bar must not wait for it.
-                    util::thread("eye", move || drop(tx.send(Eye::open(id).ok())));
+                    util::thread("eye", move || drop(tx.send(Eye::open(id).and_then(|e| Tools::new(e.device(), e.size()).map(|t| (e, t))).ok())));
                     s.opening.insert(id, (rx, now));
                 }
             }
@@ -230,7 +234,7 @@ impl State {
             // Those that went together come back together, also the ones that do without a picture.
             mates.extend(&self.order);
         }
-        let gfx = &self.gfx;
+        let stages = &self.stages;
         // Windows puts a window in front only some time after it has asked.
         self.rises.iter().filter_map(|r| r.top).for_each(above);
         // One picture at a time, or we would be too late for that.
@@ -242,7 +246,7 @@ impl State {
             if let Some(d) = &r.drain {
                 if let Some(p) = r.rx.try_iter().last() {
                     busy = true;
-                    d.repaint(&Bitmap::new(p.w, p.h, p.bgra));
+                    d.repaint(Picture { w: p.w, h: p.h, bgra: p.bgra });
                 }
                 return true;
             }
@@ -257,17 +261,15 @@ impl State {
                 return false;
             }
             busy = true;
-            let b = Bitmap::new(picture.w, picture.h, picture.bgra);
-            r.drain = Drain::new(gfx, &r.slot, &r.funnel, &b, r.radius, None, true).ok();
+            let picture = Picture { w: picture.w, h: picture.h, bgra: picture.bgra };
+            r.drain = stages.get(&r.id).and_then(|s| s.run(&r.funnel, picture, r.radius, None, true).ok());
             more |= r.drain.is_some();
             r.drain.is_some()
         });
         if more && self.rises.len() > 1 {
             // By now it is known which of them lies on which.
             for (h, _) in wins::pile(known).iter().rev() {
-                for r in self.rises.iter().filter(|r| r.h == *h) {
-                    let _ = r.host.Children().and_then(|c| c.Remove(&r.slot).and_then(|_| c.InsertAtTop(&r.slot)));
-                }
+                self.rises.iter().filter(|r| r.h == *h).filter_map(|r| r.drain.as_ref()).for_each(Drain::raise);
             }
         }
         if self.rises.is_empty() {
@@ -282,6 +284,9 @@ impl State {
                 // Fading, they would shine through one another.
                 self.rises.clear();
             }
+        }
+        if self.running.is_empty() && self.rises.is_empty() {
+            self.stages.values().for_each(Stage::rest);
         }
         let waits = (!self.rises.is_empty()).then(|| now + Duration::from_millis(if busy { 1 } else { 6 }));
         let ends = self.running.iter().map(|(_, d)| d).chain(self.rises.iter().filter_map(|r| r.drain.as_ref())).map(|d| d.until).filter(|t| *t > now);
@@ -326,9 +331,7 @@ impl State {
             self.looked.push(id);
         }
         let floor = Still::new(&self.gfx, &p.floor, &Bitmap::new(ground.w, ground.h, ground.bgra), l as f32, t as f32).ok()?;
-        let slot = self.gfx.compositor.CreateContainerVisual().ok()?;
-        // Where it belongs is seen to once it has a picture.
-        p.host.Children().and_then(|c| c.InsertAtBottom(&slot)).ok()?;
+
         let (tx, rx) = channel();
         let part = [x + mx, y + my, x2 + mx, y2 + my];
         util::thread("rise", move || {
@@ -353,7 +356,7 @@ impl State {
         });
         let radius = if maximized { 0.0 } else { 8.0 * p.m.scale };
         let top = stand.top.then_some(p.ours);
-        self.rises.push(Rise { h, all, funnel: f, radius, top, host: p.host.clone(), slot, floor: Some(floor), rx, since: Instant::now(), drain: None });
+        self.rises.push(Rise { h, all, funnel: f, radius, top, id, floor: Some(floor), rx, since: Instant::now(), drain: None });
         Some(hides)
     }
     /// The screen a window is on, its way into the icon, and what of it is on that screen (left, top, right, bottom).
@@ -444,10 +447,11 @@ impl State {
         }
         let covers: Vec<[i32; 4]> = covers.iter().map(|c| [c[0] - p.m.x - x, c[1] - p.m.y - y, c[2] - p.m.x - x, c[3] - p.m.y - y]).collect();
         mend(&mut picture.bgra, w as usize, &covers);
-        let b = Bitmap::new(picture.w, picture.h, picture.bgra);
+        let picture = Picture { w: picture.w, h: picture.h, bgra: picture.bgra };
+        let stage = self.stages.get(&p.m.id)?;
         // Behind the last of those that lay in front of it.
-        let under = self.pile[..n].iter().rev().find_map(|k| self.running.iter().find(|(h, d)| *h == k.h && d.is_on(&p.host)));
-        let d = Drain::new(&self.gfx, &p.host, &f, &b, if maximized { 0.0 } else { 8.0 * p.m.scale }, under.map(|u| &u.1), false).ok()?;
+        let under = self.pile[..n].iter().rev().find_map(|k| self.running.iter().find(|(h, d)| *h == k.h && d.is_on(stage)));
+        let d = stage.run(&f, picture, if maximized { 0.0 } else { 8.0 * p.m.scale }, under.map(|u| &u.1), false).ok()?;
         self.running.push((self.pile[n].h, d));
         if stand.top {
             above(p.ours);
