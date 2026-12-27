@@ -28,6 +28,7 @@ pub struct At {
 impl App {
     pub fn show_desktop(&mut self) {
         self.close(false);
+        crate::drain::all();
         if !taskbar::toggle_desktop() {
             self.say(tr("Show desktop"), tr("That did not work"));
         }

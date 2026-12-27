@@ -34,6 +34,10 @@ impl Funnel {
         let way = if up { window.bottom() - icon.y - icon.h * 0.4 } else { icon.y + icon.h * 0.6 - window.y };
         (window.w >= 80.0 && window.h >= 60.0 && way >= window.h * 0.5).then_some(Funnel { window, icon, up, way, late: 30.0 + 40.0 * (window.w * window.h / 3.0e6).min(1.0) })
     }
+    /// The same, but all of it begins so many milliseconds later.
+    pub fn later(self, ms: f32) -> Funnel {
+        Funnel { late: self.late + ms, ..self }
+    }
     /// How long it takes, in milliseconds.
     pub fn time(&self) -> f32 {
         TIME + self.late
@@ -96,6 +100,23 @@ pub fn seen(area: [i32; 4], over: &[[i32; 4]]) -> f32 {
     }
 }
 
+/// What becomes of a window that lies in front of one that is about to run down.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Fate {
+    /// It was gone before, and is not in the picture.
+    Past,
+    /// It runs down as well, or is about to.
+    Goes,
+    /// It stays, or flies to its icon behind our pictures.
+    Stays,
+}
+/// Which of the windows in front lie on this one and have to be painted over in its picture. `None` when one of them
+/// does not run down: a picture is above all windows, so it would lie over that one.
+pub fn on_it(area: [i32; 4], front: &[([i32; 4], Fate)]) -> Option<Vec<usize>> {
+    let lie = front.iter().enumerate().filter(|(_, (a, fate))| *fate != Fate::Past && seen(area, &[*a]) <= 0.995);
+    lie.map(|(i, (_, fate))| (*fate == Fate::Goes).then_some(i)).collect()
+}
+
 /// In the picture of a window, paint over what belongs to those that lay on top of it. What was under them nobody
 /// knows, so each row gets the colour of the rest of it. `over` counts from the corner of the picture.
 pub fn mend(bgra: &mut [u8], w: usize, over: &[[i32; 4]]) {
@@ -146,6 +167,14 @@ mod tests {
         assert_eq!(seen([5, 5, 5, 5], &[]), 0.0);
     }
     #[test]
+    fn a_window_runs_down_only_if_those_on_it_do() {
+        let (a, on, off) = ([0, 0, 100, 100], [50, 50, 200, 200], [100, 0, 200, 100]);
+        assert_eq!(on_it(a, &[]), Some(vec![]));
+        assert_eq!(on_it(a, &[(off, Fate::Goes), (on, Fate::Goes), (a, Fate::Goes)]), Some(vec![1, 2]));
+        assert_eq!(on_it(a, &[(on, Fate::Goes), (on, Fate::Stays)]), None);
+        assert_eq!(on_it(a, &[(off, Fate::Stays), (on, Fate::Past)]), Some(vec![]), "neither is in the way");
+    }
+    #[test]
     fn a_picture_loses_what_lay_on_the_window() {
         let (w, h) = (40, 6);
         let mut p: Vec<u8> = (0..h).flat_map(|y| (0..w).flat_map(move |x| if x >= 20 && y >= 2 || y == 4 { [9, 9, 9, 255] } else { [y as u8 * 10, 50, 60, 255] })).collect();
@@ -181,6 +210,15 @@ mod tests {
                 assert!(r.h < 0.01 && (r.x - f.icon.x).abs() < 0.5 && (r.w - f.icon.w).abs() < 0.5, "{r:?}");
                 assert!(r.y >= f.icon.y - 1.0 && r.y <= f.icon.bottom() + 1.0, "{r:?}");
             }
+        }
+    }
+    #[test]
+    fn it_can_wait_a_little() {
+        for f in all() {
+            let g = f.later(80.0);
+            assert_eq!(g.time(), f.time() + 80.0);
+            assert_eq!(g.strip(0.0, f.window.h, 80.0), f.window, "until then nothing moves");
+            assert_eq!(g.strip(10.0, 20.0, 380.0), f.strip(10.0, 20.0, 300.0));
         }
     }
     #[test]

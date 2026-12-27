@@ -481,6 +481,11 @@ pub fn focus(h: isize) {
         let _ = SetFocus(Some(hwnd(h)));
     }
 }
+/// Win+D or Win+M, as far as one can tell: Win is down while windows are minimised. Win+Home leaves the active one.
+pub fn shows_desktop() -> bool {
+    let down = |k: VIRTUAL_KEY| unsafe { GetAsyncKeyState(k.0 as i32) < 0 };
+    (down(VK_LWIN) || down(VK_RWIN)) && !down(VK_HOME)
+}
 pub fn held(k: VIRTUAL_KEY) -> bool {
     unsafe { GetKeyState(k.0 as i32) < 0 }
 }

@@ -20,9 +20,9 @@ pub struct Drain {
     pub until: Instant,
 }
 impl Drain {
-    /// `radius`: of the corners of the window. All in pixels of `host`. `under`: behind those that are running already.
+    /// `radius`: of the corners of the window. All in pixels of `host`. `under`: behind this one, or above all.
     /// `back`: out of the icon instead of into it. It then stays until it is dropped.
-    pub fn new(gfx: &Rc<Gfx>, host: &ContainerVisual, f: &Funnel, b: &Bitmap, radius: f32, under: bool, back: bool) -> Result<Drain> {
+    pub fn new(gfx: &Rc<Gfx>, host: &ContainerVisual, f: &Funnel, b: &Bitmap, radius: f32, under: Option<&Drain>, back: bool) -> Result<Drain> {
         let c = &gfx.compositor;
         let (w, h) = (b.w as f32, b.h as f32);
         let picture = gfx.layer()?;
@@ -59,8 +59,8 @@ impl Drain {
             all.InsertAtTop(&v)?;
         }
         match under {
-            true => host.Children()?.InsertAtBottom(&visual)?,
-            false => host.Children()?.InsertAtTop(&visual)?,
+            Some(d) => host.Children()?.InsertBelow(&visual, &d.visual)?,
+            None => host.Children()?.InsertAtTop(&visual)?,
         }
         Ok(Drain { host: host.clone(), visual, picture, radius, until: Instant::now() + Duration::from_secs_f32(ms / 1000.0 + 0.02) })
     }
@@ -90,6 +90,9 @@ impl Drop for Still {
     }
 }
 impl Drain {
+    pub fn is_on(&self, host: &ContainerVisual) -> bool {
+        self.host == *host
+    }
     /// Another picture of the same size, while it runs.
     pub fn repaint(&self, b: &Bitmap) {
         let (w, h) = (b.w as f32, b.h as f32);
