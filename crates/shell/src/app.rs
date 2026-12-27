@@ -238,6 +238,8 @@ pub struct App {
     /// The screens without a bar, and what is on them while windows can be drawn over their edge.
     others: Vec<util::Monitor>,
     bare: Vec<crate::overlay::Bare>,
+    /// Whether Windows was told to be quiet as well.
+    hushed: Option<bool>,
     /// What Windows showed the last notification in, and when somebody called or an alarm went off.
     banner: (isize, Option<Instant>),
     /// What Windows shows the volume in, and whether the pill does it instead.
@@ -350,6 +352,7 @@ impl App {
             shots: Default::default(),
             others: vec![],
             bare: vec![],
+            hushed: None,
             banner: (0, None),
             bubble: Default::default(),
             sketch: None,
@@ -511,6 +514,11 @@ impl App {
         }
         self.check_focus();
         self.demand();
+        let quiet = self.quiet();
+        if self.hushed.replace(quiet) != Some(quiet) && !self.run.hands_off {
+            // Also right at the start, after a run that did not get to put it back.
+            smooth_platform::quiet::set(quiet);
+        }
 
         self.publish_landings();
         crate::uia::publish(self);
@@ -2374,6 +2382,7 @@ impl App {
         audio::stop_listening();
         keys::stop();
         tray::stop();
+        smooth_platform::quiet::give_back(Duration::from_secs(2));
         crate::drain::end();
         self.bare.clear();
         self.screens.clear();

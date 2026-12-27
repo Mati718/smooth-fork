@@ -3,6 +3,13 @@
 To, co jest pod numerem wersji, staje się opisem jej wydania, a program pokazuje to przed aktualizacją. Zmiany z oryginalnego Smootha
 są w [CHANGELOG.md](CHANGELOG.md).
 
+## 0.6.0-6
+
+### Lepsze
+
+- Tryb cichy i skupienie wyciszają też dźwięki powiadomień Windows. Po ich wyłączeniu albo po zamknięciu programu wszystko wraca do
+  poprzedniego stanu.
+
 ## 0.6.0-5
 
 ### Lepsze
