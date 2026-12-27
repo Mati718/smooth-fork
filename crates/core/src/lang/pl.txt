@@ -602,3 +602,6 @@ It takes the place of the taskbar and the Start menu of Windows. They come back 
 Your settings stay as they are. = Twoje ustawienia zostaną bez zmian.
 The original Smooth will be closed, and no longer starts with Windows. = Oryginalny Smooth zostanie zamknięty i nie będzie już uruchamiał się z Windows.
 Update = Zaktualizuj
+Asks the Codex on this PC, which uses its own sign-in = Pyta Codex na tym komputerze, z jego własnym logowaniem
+Gave no limits. Sign in with: codex login = Brak limitów. Zaloguj się: codex login
+Codex was not found on this computer = Nie znaleziono Codexa na tym komputerze

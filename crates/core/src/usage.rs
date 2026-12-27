@@ -257,15 +257,45 @@ pub fn codex(jsonl: &str, seen: i64) -> Option<Plan> {
         }
         // Later writes to the session do not make this reading newer.
         let seen = v.get("timestamp").and_then(moment).unwrap_or(seen);
-        let mut windows = vec![];
-        for k in ["primary", "secondary"] {
-            let Some(w) = limits.get(k).filter(|w| w.is_object()) else { continue };
-            let long = num(w, &["window_minutes"]).map(|m| length(Some(m))).unwrap_or(if k == "primary" { 5 * 3600 } else { 7 * DAY });
-            let resets_at = num(w, &["resets_at", "resetsAt", "reset_at"]).map(secs).or_else(|| num(w, &["resets_in_seconds"]).map(|t| seen + secs(t))).unwrap_or(0);
-            windows.push(Window { label: String::new(), used: num(w, &["used_percent", "usedPercent"])? as f32, resets_at, length: long });
-        }
-        (!windows.is_empty()).then(|| Plan { id: "codex".into(), name: "Codex".into(), maker: "Codex".into(), windows, seen, spare: 0 })
+        codex_plan(limits, seen)
     })
+}
+fn codex_plan(limits: &Value, seen: i64) -> Option<Plan> {
+    let mut windows = vec![];
+    for k in ["primary", "secondary"] {
+        let Some(w) = limits.get(k).filter(|w| w.is_object()) else { continue };
+        let long = num(w, &["window_minutes", "windowDurationMins"]).map(|m| length(Some(m))).unwrap_or(if k == "primary" { 5 * 3600 } else { 7 * DAY });
+        let resets_at = num(w, &["resets_at", "resetsAt", "reset_at"]).map(secs).or_else(|| num(w, &["resets_in_seconds"]).map(|t| seen + secs(t))).unwrap_or(0);
+        windows.push(Window { label: String::new(), used: num(w, &["used_percent", "usedPercent"])? as f32, resets_at, length: long });
+    }
+    // That nothing is left is said apart from the numbers, and they can stay below 100.
+    if ["rate_limit_reached_type", "rateLimitReachedType"].iter().any(|k| limits.get(k).is_some_and(Value::is_string)) {
+        full(&mut windows);
+    }
+    (!windows.is_empty()).then(|| Plan { id: "codex".into(), name: "Codex".into(), maker: "Codex".into(), windows, seen, spare: 0 })
+}
+/// The limit that is closest to its end is the one that was reached.
+fn full(windows: &mut [Window]) {
+    if let Some(w) = windows.iter_mut().max_by(|a, b| a.used.total_cmp(&b.used)) {
+        w.used = w.used.max(100.0);
+    }
+}
+/// A line of `codex app-server`, if it answers the question with this number.
+pub fn answer(line: &str, id: u64) -> Option<Value> {
+    serde_json::from_str::<Value>(line).ok().filter(|v| v.get("id").and_then(Value::as_u64) == Some(id) && v.get("method").is_none())
+}
+/// What it answers to `account/rateLimits/read`: the limits as they are now, wherever the plan was used. ChatGPT and
+/// Codex draw from the same ones.
+pub fn codex_answer(v: &Value, now: i64) -> Option<Plan> {
+    let r = v.get("result")?;
+    let named = |l: &&Value| l.get("limitId").and_then(Value::as_str).is_none_or(|id| id.is_empty() || id == "codex");
+    let limits = r.pointer("/rateLimitsByLimitId/codex").filter(|l| l.is_object()).or_else(|| r.get("rateLimits").filter(named))?;
+    let mut p = codex_plan(limits, now)?;
+    if r.get("ordinaryUsageAllowed").and_then(Value::as_bool) == Some(false) {
+        full(&mut p.windows);
+    }
+    p.spare = r.pointer("/rateLimitResetCredits/availableCount").and_then(Value::as_u64).unwrap_or(0) as u32;
+    Some(p)
 }
 
 /// One of the files in which T3 Code keeps what it knows about a provider.
@@ -421,6 +451,32 @@ mod tests {
         let ai = Ai { count: crate::config::Count::Left, ..Ai::default() };
         let left = |which| (ai.shown(plan.main(which, 120).unwrap().used / 100.0) * 100.0).round() as i32;
         assert_eq!((left(Number::Session), left(Number::Week)), (47, 92));
+    }
+    #[test]
+    fn codex_says_how_it_is_now() {
+        let say = |s: &str| codex_answer(&answer(s, 1)?, 500);
+        let line = r#"{"id":1,"result":{"rateLimits":{"limitId":"codex","primary":{"usedPercent":93,"windowDurationMins":300,"resetsAt":900},"secondary":{"usedPercent":40,"windowDurationMins":10080,"resetsAt":null},"rateLimitReachedType":null},"rateLimitsByLimitId":null,"rateLimitResetCredits":{"availableCount":2,"credits":null}}}"#;
+        let p = say(line).unwrap();
+        assert_eq!((p.id.as_str(), p.seen, p.spare), ("codex", 500, 2));
+        assert_eq!(p.windows, [win(93.0, 900, 18000), win(40.0, 0, 7 * DAY)]);
+        let used = |s: &str| say(s).unwrap().windows.iter().map(|w| w.used).collect::<Vec<_>>();
+        assert_eq!(used(&line.replace(r#""rateLimitReachedType":null"#, r#""rateLimitReachedType":"rate_limit_reached""#)), [100.0, 40.0], "used up, whatever the number says");
+        assert_eq!(used(&line.replace(r#""result":{"#, r#""result":{"ordinaryUsageAllowed":false,"#)), [100.0, 40.0]);
+        assert_eq!(used(&line.replace(r#""rateLimitsByLimitId":null"#, r#""rateLimitsByLimitId":{"codex":{"primary":{"usedPercent":7}},"other":{"primary":{"usedPercent":99}}}"#)), [7.0]);
+        for bad in [
+            "",
+            "{}",
+            r#"{"id":2,"result":{}}"#,
+            r#"{"id":1,"error":{"code":-32600}}"#,
+            r#"{"id":1,"result":{"rateLimits":{"primary":null,"secondary":null}}}"#,
+            &line.replace(r#""limitId":"codex""#, r#""limitId":"x""#),
+            &line.replace(r#""id":1"#, r#""id":1,"method":"ask""#),
+        ] {
+            assert_eq!(say(bad), None, "{bad}");
+        }
+        let old = codex(r#"{"timestamp":90,"payload":{"rate_limits":{"primary":{"used_percent":20,"resets_at":900}}}}"#, 0).unwrap();
+        assert_eq!(merge(vec![old, p.clone()]), [p], "what was written down earlier does not count any more");
+        assert_eq!(codex(r#"{"payload":{"rate_limits":{"primary":{"used_percent":93},"rate_limit_reached_type":"rate_limit_reached"}}}"#, 0).unwrap().windows[0].used, 100.0);
     }
     #[test]
     fn unrelated_session_events_are_not_usage_readings() {

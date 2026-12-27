@@ -159,7 +159,7 @@ There is no telemetry and no account, and this fork does not look for new versio
 | Weather | what you type to find your town, then its coordinates, to [Open-Meteo](https://open-meteo.com) |
 | GitHub activity | your public contributions page, once you enter a user name |
 | Calendars | the `.ics` addresses you add |
-| AI plan limits | Claude Code, if it is here, asks Anthropic with its own sign-in every few minutes (*Settings → AI limits → Claude*); and the `https://` addresses you add, if any |
+| AI plan limits | Claude Code and Codex, if they are here, ask Anthropic and OpenAI with their own sign-in every few minutes (*Settings → AI limits*); and the `https://` addresses you add, if any |
 
 Login codes are found by looking at notifications on your computer, stay there, and are never written to the disk unless you
 pin one. The clipboard list, pictures included, is a folder on your computer and nothing else. It can be switched off, and

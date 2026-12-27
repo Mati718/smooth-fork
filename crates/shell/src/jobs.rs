@@ -382,6 +382,8 @@ fn age(p: &std::path::Path) -> Option<i64> {
 pub struct Found {
     /// Whether Claude Code told its limits when it was asked; `None` when it is not on this PC or not to be asked.
     pub asked: Option<bool>,
+    /// The same for Codex.
+    pub codex: Option<bool>,
     /// A change to local sign-in state can mean a different account.
     pub codex_since: Option<i64>,
     /// Accounts T3 Code knows; `None` when it is not on this PC.
@@ -428,10 +430,15 @@ pub fn limits(link: &Link, cfg: &smooth_core::config::Ai) {
         // It reads all accounts together, so one that stayed behind was removed there.
         let newest = t3.iter().map(|p| p.seen).max().unwrap_or(0);
         t3.retain(|p| p.seen > newest - 86400);
-        let mut found = Found { codex_since, t3: files.map(|_| t3.len()), claude, asked: None, own: vec![] };
+        let mut found = Found { codex: None, codex_since, t3: files.map(|_| t3.len()), claude, asked: None, own: vec![] };
         if cfg.claude {
             let told = asked();
             found.asked = told.as_ref().map(|t| t.fresh);
+            all.extend(told.and_then(|t| t.plan));
+        }
+        if cfg.codex {
+            let told = asked_codex(codex_since);
+            found.codex = told.as_ref().map(|t| t.fresh);
             all.extend(told.and_then(|t| t.plan));
         }
         if cfg.t3 {
@@ -521,6 +528,115 @@ fn ask_claude(exe: &std::path::Path) -> Option<String> {
     }
     let out = p.wait_with_output().ok()?;
     out.status.success().then(|| String::from_utf8_lossy(&out.stdout).into_owned())
+}
+/// Codex writes its limits down only while it works, so what was used in ChatGPT or on another computer is missing there.
+/// Its app server knows the present ones. It uses its own sign-in, and the question costs nothing of the plan.
+fn asked_codex(since: Option<i64>) -> Option<Told> {
+    // Also that it is not here: looking for it takes a moment.
+    type Kept = (Instant, Option<i64>, Option<Told>);
+    static KEPT: Mutex<Option<Kept>> = Mutex::new(None);
+    let mut kept = KEPT.lock().unwrap();
+    // Another sign-in is another account.
+    kept.take_if(|k| k.1 != since);
+    if let Some((at, _, told)) = &*kept {
+        if at.elapsed().as_secs() < 290 {
+            return told.clone();
+        }
+    }
+    let all = codex_exes();
+    // Several can be here, and an old one may not know the question.
+    let new = all.iter().take(3).find_map(|exe| usage::codex_answer(&ask_codex(exe)?, os::util::now()));
+    let told = (!all.is_empty()).then(|| Told { fresh: new.is_some(), plan: new.or_else(|| kept.take()?.2?.plan) });
+    *kept = Some((Instant::now(), since, told.clone()));
+    told
+}
+/// Wherever its installers put it, the newest first.
+fn codex_exes() -> Vec<PathBuf> {
+    const NAME: &str = "codex.exe";
+    let dir = |v: &str| std::env::var_os(v).filter(|p| !p.is_empty()).map(PathBuf::from);
+    let list = |p: PathBuf| std::fs::read_dir(p).into_iter().flatten().flatten().map(|e| e.path());
+    fn deep(p: PathBuf, levels: u32, out: &mut Vec<PathBuf>) {
+        for e in std::fs::read_dir(p).into_iter().flatten().flatten() {
+            match e.file_type() {
+                Ok(t) if t.is_dir() && levels > 0 => deep(e.path(), levels - 1, out),
+                Ok(_) if e.file_name().eq_ignore_ascii_case("codex.exe") => out.push(e.path()),
+                _ => {}
+            }
+        }
+    }
+    let mut v: Vec<PathBuf> = vec![];
+    v.extend(std::env::var_os("PATH").iter().flat_map(std::env::split_paths).chain(dir("CODEX_INSTALL_DIR")).map(|d| d.join(NAME)));
+    if let Some(home) = codex_home() {
+        let own = home.join(r"packages\standalone\current");
+        v.extend([own.join(r"bin\codex.exe"), own.join(NAME)]);
+    }
+    if let Some(local) = dir("LOCALAPPDATA") {
+        v.push(local.join(r"Programs\OpenAI\Codex\bin\codex.exe"));
+        let winget = local.join(r"Microsoft\WinGet");
+        v.push(winget.join(r"Links\codex.exe"));
+        let named = |p: &PathBuf| p.file_name().is_some_and(|n| n.to_string_lossy().starts_with("OpenAI.Codex"));
+        let program = |p: &PathBuf| p.file_name().is_some_and(|n| n.to_string_lossy().starts_with("codex-x86_64")) && p.extension().is_some_and(|e| e == "exe");
+        v.extend(list(winget.join("Packages")).filter(named).flat_map(list).filter(program));
+        deep(local.join(r"OpenAI\Codex"), 3, &mut v);
+    }
+    if let Some(npm) = dir("APPDATA") {
+        deep(npm.join(r"npm\node_modules\@openai"), 7, &mut v);
+    }
+    if let Some(home) = dir("USERPROFILE") {
+        for editor in [".vscode", ".vscode-insiders", ".cursor", ".windsurf"] {
+            let ours = |p: &PathBuf| p.file_name().is_some_and(|n| n.to_string_lossy().starts_with("openai.chatgpt-"));
+            v.extend(list(home.join(editor).join("extensions")).filter(ours).map(|p| p.join(r"bin\windows-x86_64\codex.exe")));
+        }
+    }
+    // The desktop app brings its own.
+    if !v.iter().any(|p| p.is_file()) {
+        os::apps::package_folders("OpenAI.").into_iter().for_each(|p| deep(p, 3, &mut v));
+    }
+    let mut v: Vec<_> = v.into_iter().filter_map(|p| Some((age(&p)?, p))).collect();
+    v.sort();
+    v.dedup();
+    v.into_iter().rev().map(|f| f.1).collect()
+}
+fn ask_codex(exe: &std::path::Path) -> Option<serde_json::Value> {
+    use std::io::{BufRead, BufReader, Write};
+    use std::os::windows::process::CommandExt;
+    use std::process::{Command, Stdio};
+    let mut c = Command::new(exe);
+    c.arg("app-server").current_dir(data_dir());
+    c.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).creation_flags(windows::Win32::System::Threading::CREATE_NO_WINDOW.0);
+    let mut p = c.spawn().ok()?;
+    let (mut to, from) = (p.stdin.take()?, p.stdout.take()?);
+    let (tx, rx) = channel();
+    thread("codex", move || {
+        let _ = BufReader::new(from).lines().map_while(Result::ok).try_for_each(|l| tx.send(l));
+    });
+    let until = Instant::now() + Duration::from_secs(20);
+    // It tells of other things in between.
+    let hear = |id| loop {
+        let line = rx.recv_timeout(until.saturating_duration_since(Instant::now())).ok()?;
+        if let Some(v) = usage::answer(&line, id) {
+            return Some(v);
+        }
+    };
+    let mut talk = || {
+        let hello = serde_json::json!({ "id": 0, "method": "initialize", "params": { "clientInfo": { "name": "smooth", "title": "Smooth", "version": env!("CARGO_PKG_VERSION") } } });
+        writeln!(to, "{hello}").ok()?;
+        hear(0)?.get("result")?;
+        writeln!(to, "{}\n{}", serde_json::json!({ "method": "initialized", "params": {} }), serde_json::json!({ "id": 1, "method": "account/rateLimits/read" })).ok()?;
+        hear(1)
+    };
+    let answer = talk();
+    // Without anybody to listen to it ends by itself.
+    drop(to);
+    for _ in 0..20 {
+        if !matches!(p.try_wait(), Ok(None)) {
+            return answer;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let _ = p.kill();
+    let _ = p.wait();
+    answer
 }
 type Dated = (std::time::SystemTime, PathBuf);
 /// In the folder of the Claude app: there is one for each edition of it.

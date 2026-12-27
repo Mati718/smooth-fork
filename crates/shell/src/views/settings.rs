@@ -436,7 +436,13 @@ fn rows(l: &mut List, p: Page) {
             let sub = if ready { tr("Connected: limits update while you use it there") } else { tr("Reads your limits from its status line, never your account") };
             let ways = [(tr("Off"), !ready, Act::Claude(if cfg.ai.claude { Claude::App } else { Claude::Off })), (tr("On"), ready, Act::Claude(Claude::Code))];
             l.choose(tr("Claude Code in a terminal"), sub, &ways.map(|(n, on, a)| (n.to_string(), on, a)));
-            l.toggle("Codex", tr("Reads what it writes down on this PC"), cfg.ai.codex, |c| c.ai.codex ^= true);
+            let codex = match st.found.codex {
+                _ if !cfg.ai.codex => tr("Asks the Codex on this PC, which uses its own sign-in"),
+                Some(true) => tr("Connected: asked every few minutes"),
+                Some(false) => tr("Gave no limits. Sign in with: codex login"),
+                None => tr("Codex was not found on this computer"),
+            };
+            l.toggle("ChatGPT, Codex", codex, cfg.ai.codex, |c| c.ai.codex ^= true);
             for (i, s) in cfg.ai.sources.iter().enumerate() {
                 let name = if s.starts_with("https://") { short_url(s) } else { smooth_platform::util::file_stem(s) };
                 let sub = match st.found.own.get(i) {

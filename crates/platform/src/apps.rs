@@ -151,6 +151,17 @@ pub fn listed(e: &Entry) -> bool {
     list.is_some_and(|(root, list)| reg_text(*root, &format!("{list}\\{}", &e.key[1..]), "DisplayName").is_some())
 }
 
+/// The folders of the packages whose name begins like this.
+pub fn package_folders(name: &str) -> Vec<PathBuf> {
+    let all = windows::Management::Deployment::PackageManager::new().and_then(|m| m.FindPackagesByUserSecurityId(h!("")));
+    let ours = |p: windows::ApplicationModel::Package| {
+        let n = p.Id().ok()?.Name().ok()?.to_string();
+        n.to_lowercase().starts_with(&name.to_lowercase()).then_some(())?;
+        Some(PathBuf::from(p.InstalledPath().ok()?.to_string()))
+    };
+    all.into_iter().flatten().filter_map(ours).collect()
+}
+
 /// Start whatever removes an app. `Ok(false)`: somebody has thought better of it.
 /// A package is gone when this returns; everything else asks its own questions and takes its time.
 pub fn uninstall(r: &Remove) -> std::result::Result<bool, String> {
