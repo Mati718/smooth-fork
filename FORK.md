@@ -3,6 +3,12 @@
 To, co jest pod numerem wersji, staje się opisem jej wydania, a program pokazuje to przed aktualizacją. Zmiany z oryginalnego Smootha
 są w [CHANGELOG.md](CHANGELOG.md).
 
+## 0.6.0-7
+
+### Lepsze
+
+- Limity ChatGPT są podpisane „ChatGPT”, a nie „Codex”.
+
 ## 0.6.0-6
 
 ### Lepsze

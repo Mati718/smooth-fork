@@ -31,7 +31,7 @@ choice!(
 );
 choice!(
     /// What the numbers and rings of the AI limits stand for.
-    Count { Left, Used }
+    Count { Used, Left }
 );
 choice!(
     /// How much of the AI limits the bar shows: only rings, one inside the other, or also words.
@@ -660,6 +660,7 @@ mod tests {
     fn limits_count_up_unless_told_otherwise() {
         let ai = |s: &str| Config::parse(s).ai;
         assert_eq!((ai("").shown(0.25), ai("[ai]\ncount = \"left\"\n").shown(0.25)), (0.25, 0.75));
+        assert_eq!((ai("[ai]\ncount = \"lots\"\n").count, Count::default()), (Count::Used, Count::Used), "also when it cannot be read");
     }
     #[test]
     fn a_broken_file_is_kept() {

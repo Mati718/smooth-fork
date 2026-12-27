@@ -260,6 +260,8 @@ pub fn codex(jsonl: &str, seen: i64) -> Option<Plan> {
         codex_plan(limits, seen)
     })
 }
+/// Codex tells the limits, but they are those of the ChatGPT plan, and that is the name people know.
+const CHATGPT: &str = "ChatGPT";
 fn codex_plan(limits: &Value, seen: i64) -> Option<Plan> {
     let mut windows = vec![];
     for k in ["primary", "secondary"] {
@@ -272,7 +274,7 @@ fn codex_plan(limits: &Value, seen: i64) -> Option<Plan> {
     if ["rate_limit_reached_type", "rateLimitReachedType"].iter().any(|k| limits.get(k).is_some_and(Value::is_string)) {
         full(&mut windows);
     }
-    (!windows.is_empty()).then(|| Plan { id: "codex".into(), name: "Codex".into(), maker: "Codex".into(), windows, seen, spare: 0 })
+    (!windows.is_empty()).then(|| Plan { id: "codex".into(), name: CHATGPT.into(), maker: CHATGPT.into(), windows, seen, spare: 0 })
 }
 /// The limit that is closest to its end is the one that was reached.
 fn full(windows: &mut [Window]) {
@@ -324,6 +326,7 @@ pub fn t3(json: &str) -> Option<Plan> {
     let maker = match driver {
         "claudeAgent" => "Claude".into(),
         "opencode" => "OpenCode".into(),
+        "codex" => CHATGPT.into(),
         d => crate::i18n::capital(d),
     };
     let id = match instance {
@@ -336,7 +339,8 @@ pub fn t3(json: &str) -> Option<Plan> {
     }
     Some(Plan {
         id: id.into(),
-        name: if text("displayName").is_empty() { maker.clone() } else { text("displayName").into() },
+        // A name somebody gave it says more.
+        name: if ["", "Codex"].contains(&text("displayName")) { maker.clone() } else { text("displayName").into() },
         maker,
         windows,
         seen: limits.get("checkedAt").and_then(moment).unwrap_or(0),
@@ -510,6 +514,13 @@ mod tests {
         assert_eq!(p.windows[1], win(66.6, 2 * DAY + 3600, 44640 * 60));
         assert_eq!(p.main(Number::Fullest, 0).unwrap().used, 66.6, "one model being used up is not the whole plan");
         assert_eq!(t3(r#"{"driver":"claudeAgent","instanceId":"claudeAgent","usageLimits":{"windows":[{"label":"Weekly","usedPercent":3}]}}"#).unwrap().id, "claude");
+        let name = |shown: &str| {
+            let p = t3(&format!(r#"{{"driver":"codex","instanceId":"codex","displayName":"{shown}","usageLimits":{{"windows":[{{"label":"Weekly","usedPercent":3}}]}}}}"#)).unwrap();
+            (p.id, p.name, p.maker)
+        };
+        let own = codex(r#"{"payload":{"rate_limits":{"primary":{"used_percent":3}}}}"#, 0).unwrap();
+        assert_eq!(name("Codex"), (own.id, own.name, own.maker), "the same account, whoever has read it");
+        assert_eq!(name("Work").1, "Work");
         for bad in ["", "[]", "{}", r#"{"driver":"x","usageLimits":{"windows":[],"unavailable":{}}}"#, &T3.replace("true", "false")] {
             assert_eq!(t3(bad), None, "{bad}");
         }
