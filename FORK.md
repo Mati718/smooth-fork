@@ -5,6 +5,11 @@ są w [CHANGELOG.md](CHANGELOG.md).
 
 ## 0.6.0-7
 
+### Nowe
+
+- „Cisza” i „Nie przeszkadzać” to teraz dwa osobne kafelki. „Cisza” wyłącza tylko dźwięk powiadomień Windows, a one same dalej się pokazują.
+  „Nie przeszkadzać” wyłącza powiadomienia. Kto miał włączoną „Ciszę”, ma teraz włączone „Nie przeszkadzać”.
+
 ### Lepsze
 
 - Limity ChatGPT są podpisane „ChatGPT”, a nie „Codex”.

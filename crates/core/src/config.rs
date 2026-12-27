@@ -282,7 +282,10 @@ pub struct SearchCfg {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Alerts {
+    /// No notifications at all.
     pub do_not_disturb: bool,
+    /// They come, but without the sound of Windows.
+    pub silent: bool,
     /// Let Windows show its own next to ours. If not, they are hidden as they come.
     pub windows_banners: bool,
     pub in_pill: bool,
@@ -479,7 +482,7 @@ impl Default for SearchCfg {
 }
 impl Default for Alerts {
     fn default() -> Self {
-        Self { do_not_disturb: false, windows_banners: false, in_pill: true, codes: true, seconds: 6, agents: Agents::Off, shots: true, muted: vec![] }
+        Self { do_not_disturb: false, silent: false, windows_banners: false, in_pill: true, codes: true, seconds: 6, agents: Agents::Off, shots: true, muted: vec![] }
     }
 }
 impl Default for Games {
