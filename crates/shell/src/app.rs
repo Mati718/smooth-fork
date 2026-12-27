@@ -804,7 +804,7 @@ impl App {
                 self.dirty |= topic::APPS | topic::PILL;
             }
             Tick::Update => {
-                if smooth_core::release::UPDATES && self.st.cfg.general.updates && !self.st.update.busy() {
+                if self.st.cfg.general.updates && !self.st.update.busy() {
                     crate::update::look(&self.link);
                     self.after(Tick::Update, LOOK);
                 }
@@ -2199,7 +2199,7 @@ impl App {
         }
     }
     pub fn look_for_update(&mut self) {
-        if smooth_core::release::UPDATES && !self.st.update.busy() {
+        if !self.st.update.busy() {
             self.st.update.stage = Stage::Looking;
             self.dirty |= topic::UPDATE;
             crate::update::look(&self.link);

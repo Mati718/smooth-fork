@@ -2,7 +2,7 @@
 <h1 align="center">Smooth Fork</h1>
 <p align="center">A shell for Windows 11: a floating bar of glass islands, and one pill that grows into whatever you need.</p>
 <p align="center">A fork of <a href="https://github.com/fursonek/smooth">Smooth</a> with a few features of its own.</p>
-<p align="center"><a href="https://github.com/Mati718/smooth-fork/releases/latest/download/Smooth-Fork-Setup.exe"><b>Download the installer</b></a> · <a href="https://discord.gg/ypYdthMUR6">Discord</a> · <a href="CHANGELOG.md">What is new</a></p>
+<p align="center"><a href="https://github.com/Mati718/smooth-fork/releases/latest/download/Smooth-Fork-Setup.exe"><b>Download the installer</b></a> · <a href="https://discord.gg/ypYdthMUR6">Discord</a> · <a href="FORK.md">What is new</a></p>
 
 ![Dark theme: quick settings, home panel and Start above the bar](docs/images/dark.jpg)
 
@@ -132,7 +132,9 @@ Visual Studio C++ build tools, and run `cargo build --release`; the program is t
 
 Needs Windows 11 on x64. So far it has run on one build of Windows, 26300.
 
-**Updates** do not come by themselves in this fork: start a newer installer. Your settings stay.
+**Updates** come from inside. When there is a new version of the fork, the pill says so; a click shows [what is new](FORK.md), and *Update now*
+brings it. If the new version does not start, the old one takes its place again. Nothing is installed without that click, and *Settings →
+About* has a switch to stop looking. A newer installer does the same.
 
 ## What it costs
 
@@ -152,10 +154,13 @@ time at rest comes from reading the load for the islands every two seconds, and 
 
 ## Privacy
 
-There is no telemetry and no account, and this fork does not look for new versions. Everything talks to the network only once you switch it on:
+There is no telemetry and no account. One thing is on from the start, and can be switched off under *Settings → About*: a few times a
+day Smooth asks GitHub whether there is a new version. GitHub sees what it sees of every visitor, an address and the name of the program. Everything
+else talks to the network only once you switch it on:
 
 | | |
 |---|---|
+| New versions | nothing about you or your computer, to [GitHub](https://github.com/Mati718/smooth-fork/releases) |
 | Weather | what you type to find your town, then its coordinates, to [Open-Meteo](https://open-meteo.com) |
 | GitHub activity | your public contributions page, once you enter a user name |
 | Calendars | the `.ics` addresses you add |

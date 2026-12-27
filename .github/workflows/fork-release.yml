@@ -1,4 +1,5 @@
-# The installer of Smooth Fork. Push a tag such as `fork-v0.6.0-1` to build and publish it.
+# The installer of Smooth Fork, which is also what running copies update to. Push a tag such as `fork-v0.6.0-4` to build
+# and publish it, after the same version is in Cargo.toml and FORK.md.
 name: fork-release
 on:
   push:
@@ -22,18 +23,21 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: The tag and the program agree
+      - name: The tag, the program and what is new agree
         run: |
           v="${TAG#fork-v}"
-          echo "VERSION=${v%%-*}" >> "$GITHUB_ENV"
-          grep -qx "version = \"${v%%-*}\"" Cargo.toml
+          grep -qx "version = \"$v\"" Cargo.toml
+          awk -v v="$v" '/^## /{on = ($2 == v)} on && !/^## /' FORK.md > notes.md
+          grep -q '[^[:space:]]' notes.md
+          printf '\n---\n\n' >> notes.md
+          cat .github/fork-release.md >> notes.md
       - run: rustup update stable --no-self-update && rustup default stable
       - run: cargo test --workspace --locked
       - run: cargo build --release --locked -p smooth-shell
       - name: It says what it should
-        run: test "$(target/release/smooth.exe --version | tr -d '\r')" = "Smooth Fork $VERSION"
+        run: test "$(target/release/smooth.exe --version | tr -d '\r')" = "Smooth Fork ${TAG#fork-v}"
       # Under this name the program is its own installer.
-      - run: mkdir out && cp target/release/smooth.exe out/Smooth-Fork-Setup.exe && cp .github/fork-release.md out/notes.md && cd out && sha256sum -t Smooth-Fork-Setup.exe > SHA256SUMS.txt
+      - run: mkdir out && cp target/release/smooth.exe out/Smooth-Fork-Setup.exe && cp notes.md out && cd out && sha256sum -t Smooth-Fork-Setup.exe > SHA256SUMS.txt
       - uses: actions/upload-artifact@v4
         with:
           name: release

@@ -4,22 +4,27 @@ use serde_json::Value;
 use std::fmt;
 
 /// Where releases come from.
-pub const REPO: &str = "fursonek/smooth";
-/// Whether to look there at all. Off in this fork: a release of the original would replace it.
-/// To switch it on, point `REPO` at a repository with releases of the fork.
-pub const UPDATES: bool = false;
-/// The file of a release that is the program.
-const FILE: &str = "smooth.exe";
+pub const REPO: &str = "Mati718/smooth-fork";
+/// The file of a release that is the program. Under this name it installs itself, under any other it just runs.
+const FILE: &str = "Smooth-Fork-Setup.exe";
 /// Nothing this program has a reason to be bigger than.
 pub const LARGEST: u64 = 64 << 20;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
-pub struct Version(pub u32, pub u32, pub u32);
+pub struct Version(pub u32, pub u32, pub u32, pub u32);
 impl Version {
-    /// `0.2.0`, also with a `v` in front. A beta has more after that and is not for everybody, so it is none.
+    /// `0.2.0`, also with a `v` in front. The versions of the fork are counted after that: `fork-v0.2.0-3`. A beta has
+    /// something else there and is not for everybody, so it is none.
     pub fn parse(s: &str) -> Option<Version> {
-        let mut n = s.trim().trim_start_matches('v').split('.').map(|p| p.parse::<u32>().ok().filter(|_| p.bytes().all(|b| b.is_ascii_digit())));
-        let v = Version(n.next()??, n.next()??, n.next()??);
+        let number = |p: &str| p.parse::<u32>().ok().filter(|_| p.bytes().all(|b| b.is_ascii_digit()));
+        let s = s.trim();
+        let s = s.strip_prefix("fork-").unwrap_or(s).trim_start_matches('v');
+        let (s, count) = match s.split_once('-') {
+            Some((s, n)) => (s, number(n).filter(|n| *n > 0)?),
+            None => (s, 0),
+        };
+        let mut n = s.split('.').map(number);
+        let v = Version(n.next()??, n.next()??, n.next()??, count);
         n.next().is_none().then_some(v)
     }
     /// The one that is running.
@@ -29,7 +34,11 @@ impl Version {
 }
 impl fmt::Display for Version {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        write!(f, "{}.{}.{}", self.0, self.1, self.2)
+        write!(f, "{}.{}.{}", self.0, self.1, self.2)?;
+        if self.3 > 0 {
+            write!(f, "-{}", self.3)?;
+        }
+        Ok(())
     }
 }
 
@@ -78,12 +87,12 @@ pub fn read(json: &str) -> Option<Release> {
     (ours && whole).then_some(r)
 }
 
-/// The Markdown of a release as plain lines.
+/// The Markdown of a release as plain lines. What comes after a line across the page is for those who read it there.
 fn notes(md: &str) -> Vec<Note> {
     let mut v: Vec<Note> = vec![];
     // Whether the next line still belongs to the last one.
     let mut on = false;
-    for l in md.lines().map(str::trim) {
+    for l in md.lines().map(str::trim).take_while(|l| *l != "---") {
         if l.is_empty() || l.starts_with("<!--") {
             on = false;
         } else if l.starts_with('#') {
@@ -158,12 +167,12 @@ mod tests {
 
     fn answer(change: impl Fn(&mut Value)) -> Option<Release> {
         let mut v = serde_json::json!({
-            "tag_name": "v0.3.0", "draft": false, "prerelease": false, "html_url": "https://github.com/fursonek/smooth/releases/tag/v0.3.0",
-            "body": "## New\r\n\r\n- **Updates** from the [program](https://x.y/z) itself,\r\n  with `notes`\r\n* Second\r\n\r\nThanks!\r\n",
+            "tag_name": "v0.3.0", "draft": false, "prerelease": false, "html_url": "https://github.com/Mati718/smooth-fork/releases/tag/v0.3.0",
+            "body": "## New\r\n\r\n- **Updates** from the [program](https://x.y/z) itself,\r\n  with `notes`\r\n* Second\r\n\r\nThanks!\r\n\r\n---\r\n\r\nHow to install\r\n",
             "assets": [{
-                "name": "smooth.exe", "size": 3000000, "digest": "sha256:BA7816BF8F01CFEA414140DE5DAE2223B00361A396177A9CB410FF61F20015AD",
-                "url": "https://api.github.com/repos/fursonek/smooth/releases/assets/1",
-                "browser_download_url": "https://github.com/fursonek/smooth/releases/download/v0.3.0/smooth.exe",
+                "name": "Smooth-Fork-Setup.exe", "size": 3000000, "digest": "sha256:BA7816BF8F01CFEA414140DE5DAE2223B00361A396177A9CB410FF61F20015AD",
+                "url": "https://api.github.com/repos/Mati718/smooth-fork/releases/assets/1",
+                "browser_download_url": "https://github.com/Mati718/smooth-fork/releases/download/v0.3.0/Smooth-Fork-Setup.exe",
             }],
         });
         change(&mut v);
@@ -173,17 +182,19 @@ mod tests {
     #[test]
     fn versions() {
         let v = |s| Version::parse(s);
-        assert_eq!(v("v0.2.10"), Some(Version(0, 2, 10)));
+        assert_eq!(v("v0.2.10"), Some(Version(0, 2, 10, 0)));
         assert!(v("0.2.10") > v("0.2.9") && v("1.0.0") > v("0.99.99"));
-        for bad in ["", "v", "1.2", "1.2.3.4", "0.3.0-beta", "1.+2.3", "1.2.99999999999"] {
+        for bad in ["", "v", "1.2", "1.2.3.4", "0.3.0-beta", "0.3.0-", "0.3.0-0", "0.3.0-+1", "0.3.0-1-2", "0.3.0-1.2", "fork-", "1.+2.3", "1.2.99999999999"] {
             assert_eq!(v(bad), None, "{bad}");
         }
+        assert_eq!((v("fork-v0.6.0-12"), v("0.6.0-12")), (Some(Version(0, 6, 0, 12)), Some(Version(0, 6, 0, 12))));
+        assert!(v("0.6.0-12") > v("0.6.0-9") && v("0.6.0-1") > v("0.6.0") && v("0.6.1-1") > v("0.6.0-12"));
         assert_eq!(Version::own().to_string(), env!("CARGO_PKG_VERSION"));
     }
     #[test]
     fn a_release() {
         let r = answer(|_| {}).unwrap();
-        assert_eq!((r.version, r.size), (Version(0, 3, 0), 3_000_000));
+        assert_eq!((r.version, r.size), (Version(0, 3, 0, 0), 3_000_000));
         assert!(r.sum.starts_with("ba7816bf"));
         assert_eq!(r.notes, [Note::Head("New".into()), Note::Item("Updates from the program itself, with notes".into()), Note::Item("Second".into()), Note::Text("Thanks!".into())]);
     }
@@ -191,30 +202,30 @@ mod tests {
     #[test]
     fn not_a_release() {
         assert_eq!(answer(|v| v["prerelease"] = true.into()), None);
-        assert_eq!(answer(|v| v["assets"][0]["name"] = "smooth-arm64.exe".into()), None);
+        assert_eq!(answer(|v| v["assets"][0]["name"] = "smooth.exe".into()), None);
         assert_eq!(answer(|v| v["assets"][0]["digest"] = Value::Null), None);
         assert_eq!(answer(|v| v["assets"][0]["digest"] = "sha256:12".into()), None);
         assert_eq!(answer(|v| v["assets"][0]["size"] = (1u64 << 40).into()), None);
-        assert_eq!(answer(|v| v["assets"][0]["browser_download_url"] = "https://github.com/fursonek/smooth-shell/releases/download/v0.3.0/smooth.exe".into()), None);
-        assert_eq!(answer(|v| v["assets"][0]["browser_download_url"] = "http://github.com/fursonek/smooth/releases/download/v0.3.0/smooth.exe".into()), None);
+        assert_eq!(answer(|v| v["assets"][0]["browser_download_url"] = "https://github.com/Mati718/smooth-fork-shell/releases/download/v0.3.0/Smooth-Fork-Setup.exe".into()), None);
+        assert_eq!(answer(|v| v["assets"][0]["browser_download_url"] = "http://github.com/Mati718/smooth-fork/releases/download/v0.3.0/Smooth-Fork-Setup.exe".into()), None);
         assert_eq!(read(r#"{"message": "Not Found"}"#), None);
     }
     #[test]
     fn told_once() {
         let mut m = Memory::default();
-        assert!(m.tell(Version(0, 3, 0)) && !m.tell(Version(0, 3, 0)) && !m.tell(Version(0, 2, 9)) && m.tell(Version(0, 3, 1)));
+        assert!(m.tell(Version(0, 3, 0, 0)) && !m.tell(Version(0, 3, 0, 0)) && !m.tell(Version(0, 2, 9, 0)) && m.tell(Version(0, 3, 1, 0)));
     }
     #[test]
     fn after_an_update() {
         let mut m = Memory::default();
         // The very first start is no update.
-        assert_eq!(m.begin(Version(0, 2, 0)), None);
-        assert_eq!(m.begin(Version(0, 3, 0)), Some(News::Updated));
-        assert_eq!(m.begin(Version(0, 3, 0)), None);
+        assert_eq!(m.begin(Version(0, 2, 0, 0)), None);
+        assert_eq!(m.begin(Version(0, 3, 0, 0)), Some(News::Updated));
+        assert_eq!(m.begin(Version(0, 3, 0, 0)), None);
         // Back to an old one by hand.
-        assert_eq!(m.begin(Version(0, 2, 0)), None);
+        assert_eq!(m.begin(Version(0, 2, 0, 0)), None);
         m.failed = "0.3.1".into();
-        assert_eq!(m.begin(Version(0, 2, 0)), Some(News::Failed("0.3.1".into())));
-        assert_eq!(m.begin(Version(0, 2, 0)), None);
+        assert_eq!(m.begin(Version(0, 2, 0, 0)), Some(News::Failed("0.3.1".into())));
+        assert_eq!(m.begin(Version(0, 2, 0, 0)), None);
     }
 }

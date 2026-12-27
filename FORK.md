@@ -1,0 +1,17 @@
+# Zmiany w Smooth Fork
+
+To, co jest pod numerem wersji, staje się opisem jej wydania, a program pokazuje to przed aktualizacją. Zmiany z oryginalnego Smootha
+są w [CHANGELOG.md](CHANGELOG.md).
+
+## 0.6.0-4
+
+### Nowe
+
+- Aktualizacje pojawiają się w programie: pigułka mówi o nowej wersji, a po kliknięciu „Zaktualizuj” program sam się podmienia. Można to
+  wyłączyć w Ustawienia → O programie.
+
+### Lepsze
+
+- Limity ChatGPT są aktualne: Smooth pyta o nie Codex, zamiast czytać stare zapisy. Wyczerpany limit zawsze pokazuje 100%.
+- Ukryte dymki Windows już się nie pojawiają, a powiadomienie od razu jest w pigułce. Połączenia i alarmy zachowują swoje przyciski.
+- Okna wciągają się także na ekranie, na którym nie ma paska.

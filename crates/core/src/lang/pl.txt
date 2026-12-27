@@ -590,7 +590,6 @@ Gave no limits. Sign in with: claude auth login = Brak limitów. Zaloguj się: c
 Claude Code in a terminal = Claude Code w terminalu
 Connected: limits update while you use it there = Połączono: limity odświeżają się podczas pracy w terminalu
 Claude Code is asked for your limits, unless you switch that off. The rest only if you switch it on: weather (Open-Meteo), calendars at the addresses you add, public contributions from GitHub. Web searches open in your browser. = Claude Code jest pytany o Twoje limity, chyba że to wyłączysz. Reszta tylko, gdy ją włączysz: pogoda (Open-Meteo), kalendarze spod dodanych adresów, publiczna aktywność z GitHuba. Szukanie w internecie otwiera Twoją przeglądarkę.
-This fork does not look for new versions = Ten fork nie szuka nowych wersji
 Used: = Zużyto:
 Reads your limits from its status line, never your account = Czyta limity z jego paska stanu, nigdy z Twojego konta
 Banners of Windows = Dymki Windows
