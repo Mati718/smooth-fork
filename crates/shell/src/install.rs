@@ -70,8 +70,78 @@ fn stop(file: &Path) -> Done {
     Err(wrong(tr("Smooth is still running")))
 }
 
-/// Copy this program to the user's programs, with a shortcut and an entry in Installed apps.
-pub fn install() -> Done {
+/// The same program under a name like `Smooth-Fork-Setup.exe` is its own installer.
+pub fn is_setup(file: &Path) -> bool {
+    file.file_stem().is_some_and(|n| n.to_string_lossy().to_lowercase().contains("setup"))
+}
+pub fn asked_by_name() -> bool {
+    is_setup(&exe())
+}
+/// The program this one is made from. Both want to be the taskbar.
+const ORIGINAL: &str = "Smooth";
+
+/// A small window with one question. Then everything is done, and the bar is there.
+pub fn setup() -> Done {
+    let there = home().join("smooth.exe").exists();
+    let others = crate::win::others();
+    let theirs = !others.is_empty() || util::reg_text(HKEY_CURRENT_USER, RUN, ORIGINAL).is_some();
+    let mut text = if there {
+        tr("Your settings stay as they are.").to_string()
+    } else {
+        tr("It takes the place of the taskbar and the Start menu of Windows. They come back when you quit or remove it. No administrator rights are needed.").to_string()
+    };
+    if theirs {
+        text += "\n\n";
+        text += tr("The original Smooth will be closed, and no longer starts with Windows.");
+    }
+    let (title, button) = if there { (tr("Update Smooth Fork?"), tr("Update")) } else { (tr("Install Smooth Fork?"), tr("Install")) };
+    let Some(start) = question(title, &text, button, tr("Start with Windows"), !there || autostart())? else { return Ok(()) };
+    for (h, pid) in others {
+        crate::win::ask(h, Call::Quit);
+        crate::guard::ended(pid, Duration::from_secs(10));
+    }
+    util::reg_delete(HKEY_CURRENT_USER, RUN, ORIGINAL);
+    install(Some(start))
+}
+
+/// Whether the box is ticked, or `None` when the user does not want to.
+fn question(title: &str, text: &str, button: &str, check: &str, ticked: bool) -> windows::core::Result<Option<bool>> {
+    use windows::core::{s, w, BOOL, HRESULT, PCWSTR};
+    use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress, LoadLibraryW};
+    use windows::Win32::UI::Controls::*;
+    type Ask = unsafe extern "system" fn(*const TASKDIALOGCONFIG, *mut i32, *mut i32, *mut BOOL) -> HRESULT;
+    const YES: i32 = 100;
+    let [app, title, text, button, check] = [APP, title, text, button, check].map(HSTRING::from);
+    unsafe {
+        // Only the newer of two libraries of this name has it, and programs without our manifest get the older one.
+        let f = GetProcAddress(LoadLibraryW(w!("comctl32.dll"))?, s!("TaskDialogIndirect")).ok_or_else(Error::from_thread)?;
+        let f: Ask = std::mem::transmute(f);
+        let buttons = [TASKDIALOG_BUTTON { nButtonID: YES, pszButtonText: PCWSTR(button.as_ptr()) }];
+        let mut c = TASKDIALOGCONFIG {
+            cbSize: size_of::<TASKDIALOGCONFIG>() as u32,
+            hInstance: GetModuleHandleW(None)?.into(),
+            dwFlags: TDF_ALLOW_DIALOG_CANCELLATION | TDF_SIZE_TO_CONTENT | if ticked { TDF_VERIFICATION_FLAG_CHECKED } else { TASKDIALOG_FLAGS(0) },
+            dwCommonButtons: TDCBF_CANCEL_BUTTON,
+            pszWindowTitle: PCWSTR(app.as_ptr()),
+            pszMainInstruction: PCWSTR(title.as_ptr()),
+            pszContent: PCWSTR(text.as_ptr()),
+            cButtons: buttons.len() as u32,
+            pButtons: buttons.as_ptr(),
+            nDefaultButton: YES,
+            pszVerificationText: PCWSTR(check.as_ptr()),
+            ..Default::default()
+        };
+        // The first icon of this program.
+        c.Anonymous1.pszMainIcon = PCWSTR(1 as _);
+        let (mut chosen, mut tick) = (0, BOOL(0));
+        f(&c, &mut chosen, std::ptr::null_mut(), &mut tick).ok()?;
+        Ok((chosen == YES).then_some(tick.as_bool()))
+    }
+}
+
+/// Copy this program to the user's programs, with a shortcut and an entry in Installed apps. `start`: with Windows, or as
+/// it was.
+pub fn install(start: Option<bool>) -> Done {
     // Shortcuts are written by a COM object.
     unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok()? };
     let (from, to) = (exe(), home().join("smooth.exe"));
@@ -98,8 +168,13 @@ pub fn install() -> Done {
     }
     if from != to {
         // From now on Windows starts the installed copy, not the downloaded one.
-        if util::reg_text(HKEY_CURRENT_USER, RUN, APP).is_some() {
+        if start.unwrap_or_else(|| util::reg_text(HKEY_CURRENT_USER, RUN, APP).is_some()) {
             util::reg_set_text(HKEY_CURRENT_USER, RUN, APP, &format!("\"{path}\""))?;
+        } else {
+            util::reg_delete(HKEY_CURRENT_USER, RUN, APP);
+        }
+        if start.is_some() {
+            util::reg_delete(HKEY_CURRENT_USER, APPROVED, APP);
         }
         Command::new(&to).spawn().map_err(wrong)?;
     }
@@ -300,9 +375,15 @@ pub fn claude_line() {
 
 #[cfg(test)]
 mod tests {
-    use super::copy;
+    use super::{copy, is_setup};
     use std::path::Path;
 
+    #[test]
+    fn knows_an_installer_by_its_name() {
+        // Browsers number what is downloaded twice.
+        assert!(["Smooth-Fork-Setup.exe", r"C:\Downloads\smooth-fork-setup (1).exe"].iter().all(|n| is_setup(Path::new(n))));
+        assert!([r"C:\Setup\smooth.exe", "smooth.new.exe", "smooth-x64.exe"].iter().all(|n| !is_setup(Path::new(n))));
+    }
     #[test]
     fn knows_which_copy_a_status_line_runs() {
         assert_eq!(copy("C:/Apps/smooth.exe --claude-statusline"), Some(Path::new("C:/Apps/smooth.exe")));

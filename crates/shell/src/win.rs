@@ -552,6 +552,27 @@ pub fn cancel_ime(h: isize) {
 pub fn there() -> bool {
     unsafe { FindWindowW(HOST, &home()).is_ok() }
 }
+/// Those that run with other data, such as the program this one is made from: their window and process.
+pub fn others() -> Vec<(isize, u32)> {
+    let mut all = vec![];
+    unsafe {
+        let mut last = None;
+        while let Ok(h) = FindWindowExW(None, last, HOST, None) {
+            let mut name = [0u16; 512];
+            let n = GetWindowTextW(h, &mut name) as usize;
+            if name[..n] != *home() {
+                let mut pid = 0;
+                GetWindowThreadProcessId(h, Some(&mut pid));
+                all.push((id(h), pid));
+            }
+            last = Some(h);
+        }
+    }
+    all
+}
+pub fn ask(h: isize, c: Call) {
+    let _ = unsafe { PostMessageW(Some(hwnd(h)), call_message(), WPARAM(c as usize), LPARAM(0)) };
+}
 /// Send a request to the instance that is already running.
 pub fn call(c: Call) -> Option<u32> {
     unsafe {
