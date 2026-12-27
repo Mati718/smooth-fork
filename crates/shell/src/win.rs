@@ -379,29 +379,34 @@ pub fn pair(x: i32, y: i32, w: i32, h: i32) -> Result<(isize, isize)> {
     unsafe {
         let hi = GetModuleHandleW(None)?;
         let common = WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST;
-        let show = CreateWindowExW(common | WS_EX_TRANSPARENT | WS_EX_LAYERED, CLASS, w!(""), WS_POPUP, x, y, w, h, None, None, Some(hi.into()), None)?;
-        let _ = SetLayeredWindowAttributes(show, COLORREF(0), 255, LWA_ALPHA);
+        let show = hwnd(sheet(x, y, w, h)?);
         let input = CreateWindowExW(common, CLASS, &HSTRING::from(smooth_core::APP), WS_POPUP, x, y, 1, 1, None, None, Some(hi.into()), None).inspect_err(|_| destroy(id(show)))?;
         SetWindowRgn(input, Some(CreateRectRgn(0, 0, 0, 0)), false);
-        for h in [show, input] {
-            full_screen(id(h), false);
-            let on = BOOL(1);
-            use windows::Win32::Graphics::Dwm::*;
-            let _ = DwmSetWindowAttribute(h, DWMWA_USE_HOSTBACKDROPBRUSH, &on as *const _ as _, 4);
-            // Neither shows up in Win+Tab, and "show desktop" leaves them alone.
-            let _ = DwmSetWindowAttribute(h, DWMWA_EXCLUDED_FROM_PEEK, &on as *const _ as _, 4);
-        }
+        ours(input);
         Ok((id(show), id(input)))
     }
 }
-/// Ours cover the whole screen, but are not a program in full screen. Without this mark Windows takes them for one, turns
-/// on "do not disturb" by itself, and shows no banners and plays no sound for notifications.
-pub fn full_screen(h: isize, on: bool) {
+/// The one that shows things and lets every click through.
+pub fn sheet(x: i32, y: i32, w: i32, h: i32) -> Result<isize> {
     unsafe {
-        let _ = match on {
-            true => RemovePropW(hwnd(h), w!("NonRudeHWND")).map(|_| ()),
-            false => SetPropW(hwnd(h), w!("NonRudeHWND"), Some(HANDLE(1 as _))),
-        };
+        let hi = GetModuleHandleW(None)?;
+        let how = WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST | WS_EX_TRANSPARENT | WS_EX_LAYERED;
+        let show = CreateWindowExW(how, CLASS, w!(""), WS_POPUP, x, y, w, h, None, None, Some(hi.into()), None)?;
+        let _ = SetLayeredWindowAttributes(show, COLORREF(0), 255, LWA_ALPHA);
+        ours(show);
+        Ok(id(show))
+    }
+}
+fn ours(h: HWND) {
+    use windows::Win32::Graphics::Dwm::*;
+    let on = BOOL(1);
+    unsafe {
+        // They cover the whole screen, but are not a program in full screen. Without this mark Windows takes them for one,
+        // turns on "do not disturb" by itself, and plays no sound for notifications.
+        let _ = SetPropW(h, w!("NonRudeHWND"), Some(HANDLE(1 as _)));
+        let _ = DwmSetWindowAttribute(h, DWMWA_USE_HOSTBACKDROPBRUSH, &on as *const _ as _, 4);
+        // Neither shows up in Win+Tab, and "show desktop" leaves them alone.
+        let _ = DwmSetWindowAttribute(h, DWMWA_EXCLUDED_FROM_PEEK, &on as *const _ as _, 4);
     }
 }
 /// Move and resize a window without activating or redrawing it.

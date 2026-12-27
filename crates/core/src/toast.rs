@@ -64,12 +64,21 @@ pub fn face(xml: &str) -> Option<Face> {
 /// Where a click on it leads, if that is an address anybody can open. Everything else in `launch` is
 /// for the program that sent it.
 pub fn link(xml: &str) -> Option<String> {
-    let rest = &xml[xml.find("<toast")? + 6..];
-    let tag = &rest[..end_of_tag(rest)?];
-    if !tag.starts_with(char::is_whitespace) || !attr(tag, "activationType")?.eq_ignore_ascii_case("protocol") {
+    let tag = toast(xml)?;
+    if !attr(tag, "activationType")?.eq_ignore_ascii_case("protocol") {
         return None;
     }
     attr(tag, "launch").filter(|l| is_link(l))
+}
+/// Somebody calls, or an alarm goes off: it stays until it is answered, and that takes its own buttons.
+pub fn rings(xml: &str) -> bool {
+    toast(xml).and_then(|t| attr(t, "scenario")).is_some_and(|s| ["alarm", "incomingCall"].iter().any(|r| s.eq_ignore_ascii_case(r)))
+}
+/// What is said about all of it.
+fn toast(xml: &str) -> Option<&str> {
+    let rest = &xml[xml.find("<toast")? + 6..];
+    let tag = &rest[..end_of_tag(rest)?];
+    tag.starts_with(char::is_whitespace).then_some(tag)
 }
 /// `ms-settings:…` or `https://…`, but no file and nothing that starts a program by its path.
 fn is_link(s: &str) -> bool {
@@ -192,6 +201,11 @@ mod tests {
         ] {
             assert_eq!(link(x), None, "{x}");
         }
+    }
+    #[test]
+    fn knows_what_wants_an_answer() {
+        assert!(["<toast scenario=\"incomingCall\">", "<toast launch='a>b' scenario='Alarm'/>"].iter().all(|x| rings(x)));
+        assert!(["", "<toast", "<toast>", "<toast scenario='reminder'>", "<toasts scenario='alarm'>", "<toast><text scenario='alarm'/></toast>"].iter().all(|x| !rings(x)));
     }
     #[test]
     fn leaves_the_rest_alone() {

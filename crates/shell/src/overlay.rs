@@ -183,9 +183,41 @@ pub struct Overlay {
     unseen: bool,
     /// Something is full screen here, and the edge belongs to it.
     kept_off: bool,
-    /// Windows takes us for a program in full screen, and shows no banners of its own.
-    pub hushes: bool,
+
     hide_at: Option<Instant>,
+}
+
+/// A screen without a bar. Windows run over its edge there.
+pub struct Bare {
+    pub m: Monitor,
+    pub show: isize,
+    _target: DesktopWindowTarget,
+    pub drains: ContainerVisual,
+    pub floors: ContainerVisual,
+}
+impl Bare {
+    pub fn new(gfx: &Gfx, m: &Monitor) -> Result<Bare> {
+        let show = win::sheet(m.x, m.y, m.w, m.h)?;
+        let made = (|| {
+            let c = &gfx.compositor;
+            let target = unsafe { c.cast::<ICompositorDesktopInterop>()?.CreateDesktopWindowTarget(smooth_platform::util::hwnd(show), false)? };
+            let (root, drains, floors) = (c.CreateContainerVisual()?, c.CreateContainerVisual()?, c.CreateContainerVisual()?);
+            target.SetRoot(&root)?;
+            root.Children()?.InsertAtTop(&floors)?;
+            root.Children()?.InsertAtTop(&drains)?;
+            Ok(Bare { m: m.clone(), show, _target: target, drains, floors })
+        })();
+        match &made {
+            Ok(_) => win::visible(show, true),
+            Err(_) => win::destroy(show),
+        }
+        made
+    }
+}
+impl Drop for Bare {
+    fn drop(&mut self) {
+        win::destroy(self.show);
+    }
 }
 
 impl Overlay {
@@ -251,7 +283,7 @@ impl Overlay {
             alone: false,
             unseen: false,
             kept_off: false,
-            hushes: false,
+
             hide_at: None,
         };
         win::visible(show, true);

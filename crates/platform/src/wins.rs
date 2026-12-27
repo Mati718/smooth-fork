@@ -637,6 +637,34 @@ pub fn hide_bubble(h: isize) {
     }
 }
 
+/// What Windows shows a notification in. The notification centre is as high as the screen, and next to nothing before
+/// it opens; a banner is not there yet either, but already as wide as it will be.
+fn banner_size(r: RECT, screen: RECT) -> bool {
+    let (w, h) = (r.right - r.left, r.bottom - r.top);
+    w >= 200 && w * 2 < screen.right - screen.left && h * 3 < (screen.bottom - screen.top) * 2
+}
+fn is_banner(h: HWND) -> bool {
+    unsafe {
+        let (mut r, mut pid) = (RECT::default(), 0);
+        let mut m = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+        GetWindowThreadProcessId(h, Some(&mut pid));
+        class(h) == "Windows.UI.Core.CoreWindow"
+            && GetWindowRect(h, &mut r).is_ok()
+            && GetMonitorInfoW(MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST), &mut m).as_bool()
+            && banner_size(r, m.rcMonitor)
+            && process_path(pid).is_some_and(|p| file_stem(&p).eq_ignore_ascii_case("ShellExperienceHost"))
+    }
+}
+/// Hide a banner, or show it after all. Windows shows it again by itself for the next notification.
+pub fn banner(h: isize, on: bool) {
+    let h = hwnd(h);
+    unsafe {
+        if IsWindow(Some(h)).as_bool() && !cloaked(h) && is_banner(h) {
+            let _ = ShowWindowAsync(h, if on { SW_SHOWNA } else { SW_HIDE });
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Change {
     /// Something appeared, disappeared, moved between desktops, was dropped somewhere or minimised.
@@ -649,6 +677,8 @@ pub enum Change {
     Taskbar,
     /// A window like the one Windows shows the volume in; which one.
     Bubble(isize),
+    /// Windows is about to show a notification, in this window.
+    Banner(isize),
 }
 
 /// Report `Change::Moved` as well.
@@ -670,6 +700,7 @@ pub fn watch(post: Post<Change>) {
             return;
         }
         let what = match ev {
+            EVENT_OBJECT_UNCLOAKED | EVENT_OBJECT_SHOW if is_banner(h) => Change::Banner(id(h)),
             EVENT_SYSTEM_FOREGROUND => {
                 follow(h);
                 Change::Foreground
@@ -812,6 +843,14 @@ mod tests {
         assert!(!is_fullscreen_window("Chrome_WidgetWin_1", WS_THICKFRAME, false, screen, screen));
         assert!(!is_fullscreen_window("IslandWindow", WS_POPUP, false, screen, screen));
         assert!(!is_fullscreen_window("Windows.UI.Core.CoreWindow", WS_POPUP, false, screen, screen));
+    }
+    #[test]
+    fn a_banner_is_not_the_notification_centre() {
+        let (screen, r) = (RECT { left: 0, top: 0, right: 2560, bottom: 1440 }, |left, top, right, bottom| RECT { left, top, right, bottom });
+        assert!(banner_size(r(2164, 1440, 2560, 1440), screen), "before it comes out");
+        assert!(banner_size(r(2164, 1240, 2560, 1440), screen) && banner_size(r(2164, 740, 2560, 1440), screen), "one, and three of them");
+        assert!(!banner_size(r(2200, 62, 2560, 1440), screen), "the notification centre");
+        assert!(!banner_size(r(2560, 62, 2561, 63), screen), "the same, before it opens");
     }
     #[test]
     fn a_bubble_is_small() {

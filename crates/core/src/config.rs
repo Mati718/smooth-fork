@@ -283,7 +283,7 @@ pub struct SearchCfg {
 #[serde(default)]
 pub struct Alerts {
     pub do_not_disturb: bool,
-    /// Let Windows show its own next to ours. If not, it is quiet because it takes our windows for a program in full screen.
+    /// Let Windows show its own next to ours. If not, they are hidden as they come.
     pub windows_banners: bool,
     pub in_pill: bool,
     pub codes: bool,

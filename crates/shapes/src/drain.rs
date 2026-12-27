@@ -30,6 +30,12 @@ pub struct Funnel {
     late: f32,
 }
 
+/// Where windows go on a screen without a bar (left, top, right, bottom): over the edge the bar is at elsewhere.
+pub fn edge([l, t, r, b]: [i32; 4], top: bool) -> [i32; 4] {
+    let (x, y) = ((l + r) / 2, if top { t } else { b - 6 });
+    [x - 20, y, x + 20, y + 6]
+}
+
 /// The funnel at one moment. A line of the window `d` from its far edge is at `d + shift`, but no further than `last`.
 /// There the window has narrowed towards the icon by `smooth(line / way) * formed`.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -280,6 +286,17 @@ mod tests {
                     assert!(x <= cx - f.window.w * k / 2.0 + 0.5 && x + w >= cx + f.window.w * k / 2.0 - 0.5, "{:?} at {ms}, {d} down", f.window);
                 }
                 assert!(f.line(0.0, ms) < 3.0, "its far edge stays until then");
+            }
+        }
+    }
+    #[test]
+    fn a_window_can_leave_over_the_edge() {
+        let (l, t, r, b) = (-1920, 182, 0, 1262);
+        assert_eq!((edge([l, t, r, b], true), edge([l, t, r, b], false)), ([-980, 182, -940, 188], [-980, 1256, -940, 1262]));
+        for top in [true, false] {
+            let [x, y, x2, y2] = edge([0, 0, 1920, 1080], top).map(|v| v as f32);
+            for w in [rect(0.0, 0.0, 1920.0, 1080.0), rect(500.0, 300.0, 900.0, 600.0)] {
+                assert!(Funnel::new(w, rect(x, y, x2 - x, y2 - y), top).is_some());
             }
         }
     }

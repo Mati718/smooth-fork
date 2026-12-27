@@ -104,6 +104,8 @@ const GIVE_BACK: u32 = 3;
 const CODE: Duration = Duration::from_secs(45);
 /// How often to look for a new version, in milliseconds.
 const LOOK: u64 = 6 * 60 * 60_000;
+/// So long after a call or an alarm the banners of Windows are left alone.
+const RINGS: Duration = Duration::from_secs(60);
 /// How long Windows takes to fold a window up into its icon, in milliseconds.
 pub const FLIGHT: u64 = 230;
 
@@ -233,6 +235,11 @@ pub struct App {
     pub pasting: Option<crate::clips::Pasting>,
     pub flight: Option<crate::clips::Flight>,
     pub shots: smooth_core::stash::ShotOffers,
+    /// The screens without a bar, and what is on them while windows can be drawn over their edge.
+    others: Vec<util::Monitor>,
+    bare: Vec<crate::overlay::Bare>,
+    /// What Windows showed the last notification in, and when somebody called or an alarm went off.
+    banner: (isize, Option<Instant>),
     /// What Windows shows the volume in, and whether the pill does it instead.
     bubble: (isize, smooth_core::bubble::Bubble),
     /// The last version of a screenshot that is being drawn on.
@@ -341,6 +348,9 @@ impl App {
             pasting: None,
             flight: None,
             shots: Default::default(),
+            others: vec![],
+            bare: vec![],
+            banner: (0, None),
             bubble: Default::default(),
             sketch: None,
             taking: None,
@@ -501,25 +511,37 @@ impl App {
         }
         self.check_focus();
         self.demand();
-        let hush = !self.st.cfg.alerts.windows_banners;
-        for s in self.screens.iter_mut().filter(|s| s.hushes != hush) {
-            s.hushes = hush;
-            win::full_screen(s.show, hush);
-        }
+
         self.publish_landings();
         crate::uia::publish(self);
     }
     /// Tell where each window folds up to: the icon of its app on the bar of its own screen.
-    fn publish_landings(&self) {
-        let on = |m: isize| self.screens.iter().find(|s| s.m.id == m).or(self.screens.first());
-        let windows = self.st.wins.iter().filter_map(|w| Some((w.hwnd, on(w.monitor)?.landing(self.st.owner.get(&w.hwnd).map(|o| o.as_str()))?)));
+    fn publish_landings(&mut self) {
+        let top = self.st.cfg.bar.edge == Edge::Top;
+        let windows = self.st.wins.iter().filter_map(|w| {
+            // Where there is no bar it leaves over the edge, and does not fly to another screen.
+            let to = match self.others.iter().find(|m| m.id == w.monitor) {
+                Some(m) => smooth_core::drain::edge([m.x, m.y, m.x + m.w, m.y + m.h], top).map(|v| v as i16),
+                None => self.screens.iter().find(|s| s.m.id == w.monitor).or(self.screens.first())?.landing(self.st.owner.get(&w.hwnd).map(|o| o.as_str()))?,
+            };
+            Some((w.hwnd, to))
+        });
         win::landings(win::Landings { windows: windows.collect(), other: self.screens.first().and_then(|s| s.landing(None)) });
         // Not in a game, nor on a screen that something fills: there the graphics card has better things to do.
         let on = self.st.cfg.look.minimise == Minimise::Drain && self.visible && !self.game && !self.motion.reduced;
         let places = self.screens.iter().filter(|s| on && s.side == Side::Here && !self.covered.contains(&s.m.id));
-        let places = places.map(|s| crate::drain::Place { m: s.m.clone(), host: s.drains.clone(), floor: s.floors.clone(), ours: [s.show, s.input] }).collect();
+        let mut places: Vec<_> = places.map(|s| crate::drain::Place { m: s.m.clone(), host: s.drains.clone(), floor: s.floors.clone(), ours: [s.show, s.input] }).collect();
+        let free = |m: &util::Monitor| on && self.st.wins.iter().find(|w| w.monitor == m.id && !w.minimized).is_none_or(|w| wins::fullscreen(w.hwnd) != Some(m.id));
+        let bare: Vec<_> = self.others.iter().filter(|m| free(m)).cloned().collect();
+        self.bare.retain(|b| bare.contains(&b.m));
+        for m in bare {
+            if !self.bare.iter().any(|b| b.m == m) {
+                self.bare.extend(crate::overlay::Bare::new(&self.gfx, &m).ok());
+            }
+        }
+        places.extend(self.bare.iter().map(|b| crate::drain::Place { m: b.m.clone(), host: b.drains.clone(), floor: b.floors.clone(), ours: [b.show; 2] }));
         let known: Vec<isize> = self.st.wins.iter().map(|w| w.hwnd).collect();
-        crate::drain::keep(&self.gfx, places, self.st.cfg.bar.edge == Edge::Top, &known);
+        crate::drain::keep(&self.gfx, places, top, &known);
     }
     /// The icon of an app feels a window arrive, once that is there.
     pub fn catch(&mut self, id: &str, after: u64) {
@@ -1105,6 +1127,15 @@ impl App {
                     self.instead_of_bubble();
                 }
             }
+            Msg::Windows(wins::Change::Banner(h)) => {
+                // Only when the pill is there to say it.
+                let there = !self.game && self.banner.1.is_none_or(|t| t.elapsed() > RINGS) && self.screens.iter().any(|s| !self.covered.contains(&s.m.id));
+                if there && !self.st.cfg.alerts.windows_banners && self.to.notes.is_some() && !self.st.notes_denied {
+                    self.banner.0 = h;
+                    wins::banner(h, false);
+                }
+                self.to.notes(notify::Cmd::Look);
+            }
             Msg::Windows(wins::Change::Taskbar) => {
                 if !self.run.trial {
                     taskbar::cover();
@@ -1342,9 +1373,12 @@ impl App {
     }
     fn build(&mut self) -> Result<()> {
         self.screens.clear();
+        self.bare.clear();
         for m in self.monitors() {
             self.screens.push(Overlay::new(&self.gfx, &self.st, &m)?);
         }
+        self.others = if self.run.screens == 0 { util::monitors() } else { vec![] };
+        self.others.retain(|m| !self.screens.iter().any(|s| s.m.id == m.id));
         for s in &self.screens {
             crate::drop::accept(s.input);
         }
@@ -1939,6 +1973,11 @@ impl App {
                 // Pictures of people go when their messages do.
                 let notes = &self.st.notes;
                 self.st.icons.borrow_mut().retain(|k, _| k.strip_prefix(FACE).is_none_or(|p| notes.iter().any(|n| n.face.as_ref().is_some_and(|f| f.path == p))));
+                if self.st.notes.iter().any(|n| n.rings && new.contains(&n.id)) {
+                    // To answer a call or to stop an alarm takes the buttons of Windows.
+                    self.banner.1 = Some(Instant::now());
+                    wins::banner(self.banner.0, true);
+                }
                 let fresh: Vec<_> = self.st.notes.iter().filter(|n| new.contains(&n.id) && !self.st.cfg.alerts.muted.contains(&n.aumid)).cloned().collect();
                 for n in fresh.into_iter().rev() {
                     self.toast(n);
@@ -1981,7 +2020,7 @@ impl App {
     }
     /// A message of our own.
     pub fn say(&mut self, title: &str, body: &str) {
-        let n = notify::Note { id: 0, app: smooth_core::APP.into(), aumid: String::new(), title: title.into(), body: body.into(), at: util::now(), face: None, link: None };
+        let n = notify::Note { id: 0, app: smooth_core::APP.into(), aumid: String::new(), title: title.into(), body: body.into(), at: util::now(), face: None, link: None, rings: false };
         self.st.toast = Some(Toast { note: n, until: Instant::now() + Duration::from_secs(self.st.cfg.alerts.seconds as u64), to: To::Sender });
         crate::uia::announce(self, &format!("{title} {body}"));
         self.dirty |= topic::NOTES;
@@ -2067,7 +2106,7 @@ impl App {
                 let id = self.st.apps.iter().find(|a| a.target.eq_ignore_ascii_case(&exe)).map_or(exe, |a| a.id.clone());
                 if !self.st.cfg.alerts.muted.contains(&id) {
                     let app = self.st.app_name(&id);
-                    self.toast(notify::Note { id: 0, app, aumid: id, title, body, at: util::now(), face: None, link: None });
+                    self.toast(notify::Note { id: 0, app, aumid: id, title, body, at: util::now(), face: None, link: None, rings: false });
                 }
             }
         }
@@ -2336,6 +2375,7 @@ impl App {
         keys::stop();
         tray::stop();
         crate::drain::end();
+        self.bare.clear();
         self.screens.clear();
         if !self.run.trial {
             taskbar::give_back(Duration::from_secs(2));
