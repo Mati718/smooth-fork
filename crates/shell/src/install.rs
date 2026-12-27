@@ -55,9 +55,12 @@ fn shortcut() -> PathBuf {
     folder("APPDATA", r"Microsoft\Windows\Start Menu\Programs\Smooth Fork.lnk")
 }
 
-/// Ask the running copy to leave, and wait until its file is free.
+/// Ask the running copy to leave, and wait until it is gone and the file is free. It can be another file that runs: a new
+/// copy started too early would find it still there, and give way to it.
 fn stop(file: &Path) -> Done {
-    call(Call::Quit);
+    if call(Call::Quit).is_some_and(|pid| !crate::guard::ended(pid, Duration::from_secs(10))) {
+        return Err(wrong(tr("Smooth is still running")));
+    }
     for _ in 0..60 {
         if !file.exists() || std::fs::OpenOptions::new().write(true).open(file).is_ok() {
             return Ok(());

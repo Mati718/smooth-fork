@@ -194,6 +194,11 @@ pub fn keep(gfx: &Rc<Gfx>, places: Vec<Place>, up: bool, known: &[isize]) {
         }
     });
 }
+/// The program ends. Left to the end of the thread, all of this would go after what it needs for that is gone, and the
+/// program would crash.
+pub fn end() {
+    STATE.with(|s| drop(s.try_borrow_mut().ok().and_then(|mut s| s.take())));
+}
 /// Take away what has arrived and go on with what has not. Returns in how many milliseconds to come again.
 pub fn step() -> Option<u64> {
     STATE.with(|s| s.try_borrow_mut().ok().and_then(|mut s| s.as_mut()?.step()))

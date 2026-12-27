@@ -2335,6 +2335,7 @@ impl App {
         audio::stop_listening();
         keys::stop();
         tray::stop();
+        crate::drain::end();
         self.screens.clear();
         if !self.run.trial {
             taskbar::give_back(Duration::from_secs(2));

@@ -7,6 +7,7 @@ use smooth_shapes::rect;
 use std::ffi::c_void;
 use std::rc::Rc;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
+use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 use windows::core::*;
 use windows::Win32::Foundation::{CloseHandle, FreeLibrary, HANDLE};
@@ -347,6 +348,7 @@ pub struct Stage {
     host: ContainerVisual,
     visual: SpriteVisual,
     link: Arc<Link>,
+    thread: Option<JoinHandle<()>>,
 }
 impl Stage {
     pub fn new(gfx: &Rc<Gfx>, host: &ContainerVisual, tools: Tools) -> Result<Stage> {
@@ -370,8 +372,8 @@ impl Stage {
             s.broken = end.is_err();
             s.items.clear();
         };
-        std::thread::Builder::new().name("drain".into()).stack_size(512 * 1024).spawn(run).map_err(|_| Error::empty())?;
-        Ok(Stage { host: host.clone(), visual, link })
+        let thread = std::thread::Builder::new().name("drain".into()).stack_size(512 * 1024).spawn(run).map_err(|_| Error::empty())?;
+        Ok(Stage { host: host.clone(), visual, link, thread: Some(thread) })
     }
     /// Can it still be used, and there?
     pub fn is_on(&self, host: &ContainerVisual) -> bool {
@@ -404,8 +406,14 @@ impl Stage {
 }
 impl Drop for Stage {
     fn drop(&mut self) {
-        self.link.scene().over = true;
+        {
+            let mut s = self.link.scene();
+            s.over = true;
+            s.items.clear();
+        }
         self.link.news.notify_one();
+        // It has at most one more picture to show. The program must not end in the middle of that.
+        let _ = self.thread.take().map(JoinHandle::join);
         let _ = self.host.Children().and_then(|c| c.Remove(&self.visual));
     }
 }
