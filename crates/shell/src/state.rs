@@ -99,6 +99,9 @@ pub enum Tab {
     #[default]
     Stash,
     Todo,
+    /// Quick notes.
+    Memos,
+    /// Notifications.
     Notes,
 }
 
@@ -106,6 +109,7 @@ pub enum Tab {
 pub enum Field {
     Search,
     Todo,
+    Memo,
     Agenda,
     Timer,
     WifiPassword,
@@ -195,6 +199,10 @@ pub enum Act {
     Edit(String),
     TodoDone(usize),
     TodoDelete(usize),
+    /// Put a quick note in the field, to change it.
+    MemoEdit(u64),
+    MemoCopy(u64),
+    MemoDelete(u64),
     NoteOpen(u32),
     /// Show a thread of T3 Code.
     Agent(String),
@@ -413,6 +421,7 @@ pub struct State {
     pub events: Vec<Event>,
     pub own: Vec<OwnEvent>,
     pub todos: Vec<Todo>,
+    pub memos: smooth_core::memos::Memos,
     pub stash: Stash,
     pub screen: ScreenTime,
     pub accounts: Vec<Plan>,
@@ -500,6 +509,7 @@ impl State {
             events: vec![],
             own: vec![],
             todos: vec![],
+            memos: Default::default(),
             stash: Default::default(),
             screen: Default::default(),
             accounts: vec![],

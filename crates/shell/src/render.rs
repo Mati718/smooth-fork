@@ -135,6 +135,19 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             st.tab = Tab::Todo;
             What::Home
         }
+        "memos" | "memos-edit" | "memos-empty" => {
+            st.tab = Tab::Memos;
+            if name == "memos-empty" {
+                st.memos = Default::default();
+            } else if name == "memos-edit" {
+                // Then the stash is a tab as well: as many as there can be.
+                st.cfg.bar.order.retain(|i| *i != Island::Clipboard);
+                st.memos.open = Some(st.memos.list[1].id);
+                st.field = Some(Field::Memo);
+                st.drafts.insert(Field::Memo, TextBox::new(&st.memos.list[1].text));
+            }
+            What::Home
+        }
         "notes" => {
             st.tab = Tab::Notes;
             What::Home
@@ -702,6 +715,17 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
     }
     st.stash.items[1].pinned = true;
     st.todos = [("Send the invoice", false), ("Water the plants", false), ("Book train tickets", true)].iter().map(|t| Todo { text: t.0.into(), done: t.1, day }).collect();
+    for t in [
+        "Spare keys are with the neighbour",
+        "For the trip: charger, headphones, a rain jacket, the blue notebook and something to read on the train",
+        "Wi-Fi at the cabin: ask Ola",
+        "Bike tyres: 28 x 1.6",
+    ]
+    .iter()
+    .rev()
+    {
+        st.memos.write(t);
+    }
     let ev = |t: &str, place: &str, d: i64, m: i64, len: i64| Event { title: t.into(), place: place.into(), start: day.add(d).at(m), end: day.add(d).at(m + len), all_day: false };
     st.events = vec![ev("Design review", "Small room", 0, 990, 45), ev("Dinner with Ola", "", 0, 1140, 90), ev("Dentist", "", 2, 600, 30), ev("Release day", "", 4, 540, 60)];
     st.own = vec![OwnEvent { title: "Call the bank".into(), start: day.at(17 * 60 + 30) }];

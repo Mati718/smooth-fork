@@ -38,6 +38,7 @@ becomes the player, with seeking and the volume. When several apps have somethin
 **The clock** opens the calendar and planner:
 
 - timer and focus mode;
+- quick notes that stay until you delete them;
 - to-do list, notifications, calendar. “Dentist at 3 pm tomorrow” is enough to add an event.
 
 **What you copied** has an island of its own and opens with <kbd>Win</kbd>+<kbd>V</kbd> too. Files dropped on it or on the pill are kept there, ready to be dragged out again: texts, links, colours, files, and pictures you can actually see.

@@ -15,7 +15,7 @@ const LIST: f32 = 186.0;
 
 fn tabs(st: &State) -> Vec<Tab> {
     let h = &st.cfg.home;
-    [(st.cfg.stash_in_home(), Tab::Stash), (h.todo, Tab::Todo), (h.notifications, Tab::Notes)].into_iter().filter(|t| t.0).map(|t| t.1).collect()
+    [(st.cfg.stash_in_home(), Tab::Stash), (h.todo, Tab::Todo), (h.memos, Tab::Memos), (h.notifications, Tab::Notes)].into_iter().filter(|t| t.0).map(|t| t.1).collect()
 }
 /// The tab on show; the chosen one may have been switched off.
 pub fn tab(st: &State) -> Option<Tab> {
@@ -96,6 +96,7 @@ pub fn draw(ui: &mut Ui) {
                 let (name, n) = match t {
                     Tab::Stash => (tr("Stash"), 0),
                     Tab::Todo => (tr("To do"), st.todos.iter().filter(|t| !t.done).count()),
+                    Tab::Memos => (tr("Quick notes"), 0),
                     Tab::Notes => (tr("Notifications"), st.unread()),
                 };
                 (if n > 0 { format!("{name}  {n}") } else { name.to_string() }, t == on, Act::Tab(t))
@@ -109,11 +110,17 @@ pub fn draw(ui: &mut Ui) {
             ui.field(list.cut_bottom(36.0), Field::Todo, tr("Add a to-do"), Some(g::ADD), 13.0);
             list.cut_bottom(6.0);
         }
+        if on == Tab::Memos {
+            let (hint, glyph) = if st.memos.open.is_some() { (tr("Change the note"), g::EDIT) } else { (tr("Write a note"), g::ADD) };
+            ui.field(list.cut_bottom(36.0), Field::Memo, hint, Some(glyph), 13.0);
+            list.cut_bottom(6.0);
+        }
         let rows = rows(st, on);
         if rows == 0 {
             match on {
                 Tab::Stash => ui.empty(list, g::STASH, tr("Nothing here yet"), tr("What you copy waits here for you")),
                 Tab::Todo => ui.empty(list, g::TODO, tr("All done"), tr("Write down what you must not forget")),
+                Tab::Memos => ui.empty(list, g::NOTE, tr("No notes yet"), tr("They stay here until you delete them")),
                 Tab::Notes if st.notes_denied => {
                     ui.empty(rect(list.x, list.y, list.w, list.h - 40.0), g::BELL, tr("Windows is not sharing notifications"), tr("Allow access in Windows settings"));
                     let b = rect(list.cx() - 80.0, list.bottom() - 44.0, 160.0, 32.0);
@@ -122,8 +129,13 @@ pub fn draw(ui: &mut Ui) {
                 Tab::Notes => ui.empty(list, g::BELL, tr("No notifications"), tr("Enjoy the quiet")),
             }
         } else {
-            let extra = if on == Tab::Todo { 0.0 } else { 34.0 };
-            ui.out.body = Some((list, rows as f32 * row_height(on) + extra));
+            let total = match on {
+                Tab::Todo => rows as f32 * ROW,
+                Tab::Memos => st.memos.list.iter().map(|m| memo_height(ui, &m.text, list.w)).sum(),
+                Tab::Stash => rows as f32 * STASH + 34.0,
+                Tab::Notes => rows as f32 * NOTE + 34.0,
+            };
+            ui.out.body = Some((list, total));
         }
     }
     if h.calendar {
@@ -348,15 +360,18 @@ fn rows(st: &State, t: Tab) -> usize {
     match t {
         Tab::Stash => st.stash.items.len(),
         Tab::Todo => st.todos.len(),
+        Tab::Memos => st.memos.list.len(),
         Tab::Notes => st.notes.len(),
     }
 }
-fn row_height(t: Tab) -> f32 {
-    match t {
-        Tab::Stash => 46.0,
-        Tab::Todo => 36.0,
-        Tab::Notes => 62.0,
-    }
+const STASH: f32 = 46.0;
+const ROW: f32 = 36.0;
+const NOTE: f32 = 62.0;
+/// Beside the text of a quick note: a little air, and its two buttons.
+const MEMO: (f32, f32) = (10.0, 68.0);
+/// A quick note is shown whole, however many lines it takes.
+fn memo_height(ui: &Ui, text: &str, w: f32) -> f32 {
+    (ui.p.height(text, 13.0, 400, w - MEMO.0 - MEMO.1).ceil() + 18.0).max(ROW)
 }
 pub fn ago(st: &State, utc: i64) -> String {
     let s = (super::bar::utc(st) - utc).max(0);
@@ -372,12 +387,11 @@ pub fn body(ui: &mut Ui) {
     let (st, c) = (ui.st, ui.c);
     let Some(t) = tab(st) else { return };
     let mut a = ui.p.area();
-    let h = row_height(t);
     match t {
         Tab::Stash => {
             for i in &st.stash.items {
-                let mut r = a.cut_top(h);
-                let hit = rect(r.x, r.y + 1.0, r.w, h - 2.0);
+                let mut r = a.cut_top(STASH);
+                let hit = rect(r.x, r.y + 1.0, r.w, r.h - 2.0);
                 let title = super::clips::title(i);
                 let sub = if matches!(i.kind, StashKind::Code { .. }) { super::clips::about(i) } else { String::new() };
                 let s = ui.spot(hit, &format!("{}: {title}", tr("Copy")), 12.0, Act::StashCopy(i.id));
@@ -407,8 +421,8 @@ pub fn body(ui: &mut Ui) {
         }
         Tab::Todo => {
             for (i, t) in st.todos.iter().enumerate() {
-                let mut r = a.cut_top(h);
-                let hit = rect(r.x, r.y + 1.0, r.w, h - 2.0);
+                let mut r = a.cut_top(ROW);
+                let hit = rect(r.x, r.y + 1.0, r.w, r.h - 2.0);
                 let s = ui.spot(hit, &t.text, 10.0, Act::TodoDone(i));
                 s.role = Role::Toggle(t.done);
                 r.cut_left(8.0);
@@ -424,10 +438,26 @@ pub fn body(ui: &mut Ui) {
                 ui.text(&t.text, r, 13.0, 400, if t.done { c.faint } else { c.text });
             }
         }
+        Tab::Memos => {
+            for m in &st.memos.list {
+                let mut r = a.cut_top(memo_height(ui, &m.text, a.w));
+                let hit = rect(r.x, r.y + 1.0, r.w, r.h - 2.0);
+                if st.memos.open == Some(m.id) {
+                    ui.p.fill(hit, 10.0, c.accent.alpha(0.18));
+                }
+                ui.spot(hit, &m.text, 10.0, Act::MemoEdit(m.id)).tip = Some(tr("Change the note").into());
+                r.cut_left(MEMO.0);
+                let mut keys = r.cut_right(MEMO.1);
+                keys.h = ROW;
+                ui.icon_button(keys.cut_right(30.0).center(26.0, 26.0), g::CLOSE, tr("Delete"), Act::MemoDelete(m.id));
+                ui.icon_button(keys.cut_right(30.0).center(26.0, 26.0), g::COPY, tr("Copy"), Act::MemoCopy(m.id));
+                ui.para(&m.text, rect(r.x, r.y + 9.0, r.w, r.h - 9.0), 13.0, c.text);
+            }
+        }
         Tab::Notes => {
             for n in &st.notes {
-                let mut r = a.cut_top(h);
-                let hit = rect(r.x, r.y + 1.0, r.w, h - 2.0);
+                let mut r = a.cut_top(NOTE);
+                let hit = rect(r.x, r.y + 1.0, r.w, r.h - 2.0);
                 ui.spot(hit, &format!("{}: {}. {}", n.app, n.title, n.body), 12.0, Act::NoteOpen(n.id));
                 r.cut_left(8.0);
                 ui.sender(n, r.cut_left(34.0).center(32.0, 32.0));

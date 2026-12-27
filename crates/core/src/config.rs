@@ -257,6 +257,8 @@ pub struct Home {
     pub timer: bool,
     pub stash: bool,
     pub todo: bool,
+    /// Quick notes.
+    pub memos: bool,
     pub notifications: bool,
     pub calendar: bool,
     pub focus_minutes: i64,
@@ -467,7 +469,7 @@ impl System {
 }
 impl Default for Home {
     fn default() -> Self {
-        Self { media: true, one_player: false, timer: true, stash: true, todo: true, notifications: true, calendar: true, focus_minutes: 25 }
+        Self { media: true, one_player: false, timer: true, stash: true, todo: true, memos: true, notifications: true, calendar: true, focus_minutes: 25 }
     }
 }
 impl Default for WeatherCfg {

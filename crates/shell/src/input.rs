@@ -369,7 +369,7 @@ impl App {
             self.resume_tray_input(h);
         }
         // Using a panel that opened by itself makes it stay, and gives it the keyboard.
-        if self.soft && button == Button::Left && matches!(spot.act, Act::Field(_)) {
+        if self.soft && button == Button::Left && matches!(spot.act, Act::Field(_) | Act::Tab(Tab::Memos) | Act::MemoEdit(_)) {
             self.keep_open(h);
         }
         // Back from another window to one of ours that stayed open.
@@ -806,6 +806,12 @@ impl App {
                         self.st.drafts.insert(f, TextBox::default());
                         self.dirty |= topic::EDIT;
                         self.edited(f);
+                    }
+                    Some(Field::Memo) if self.st.memos.open.is_some() => {
+                        // The note stays as it was.
+                        self.st.memos.open = None;
+                        self.st.drafts.insert(Field::Memo, TextBox::default());
+                        self.dirty |= topic::EDIT;
                     }
                     Some(Field::WifiPassword) => {
                         self.set_field(None);

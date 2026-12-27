@@ -3,6 +3,14 @@
 To, co jest pod numerem wersji, staje się opisem jej wydania, a program pokazuje to przed aktualizacją. Zmiany z oryginalnego Smootha
 są w [CHANGELOG.md](CHANGELOG.md).
 
+## 0.6.0-11
+
+### Nowe
+
+- „Szybkie notatki” obok listy zadań i powiadomień. Notatka zostaje, dopóki jej nie usuniesz, także po ponownym uruchomieniu komputera.
+  Zapisuje się po naciśnięciu Enter albo po zamknięciu panelu. Kliknięcie w notatkę pozwala ją zmienić, a obok są guziki kopiowania
+  i usuwania. Zakładkę można wyłączyć w ustawieniach, na stronie panelu głównego.
+
 ## 0.6.0-10
 
 ### Naprawione

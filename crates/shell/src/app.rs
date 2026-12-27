@@ -114,6 +114,7 @@ pub const FLIGHT: u64 = 230;
 pub struct Unsaved {
     pub config: bool,
     pub todos: bool,
+    pub memos: bool,
     pub own: bool,
     pub stash: bool,
     pub screen: bool,
@@ -281,6 +282,7 @@ impl App {
         let mut st = State::new(cfg, look);
         st.user = util::user_name();
         st.todos = store::load(&file("todos.json"));
+        st.memos = smooth_core::memos::Memos::new(store::load(&file("memos.json")));
         st.own = store::load(&file("events.json"));
         st.stash = store::load(&file("stash.json"));
         st.screen = store::load(&file("screen.json"));
@@ -1815,6 +1817,7 @@ impl App {
         self.st.monitor = monitor;
         self.focus = None;
         self.set_field(None);
+        self.keep_memo();
         if fresh {
             self.switch_cursor = matches!(what, What::Switcher).then(|| self.pointer());
         }
@@ -1914,6 +1917,7 @@ impl App {
         }
         self.commit_field();
         self.set_field(None);
+        self.keep_memo();
         self.forget_password();
         if matches!(p.what, What::Welcome(_)) && !self.st.cfg.general.welcomed {
             self.set(|c| c.general.welcomed = true);
@@ -2362,6 +2366,9 @@ impl App {
         if u.todos {
             ok &= store::save(&file("todos.json"), &st.todos).is_ok();
         }
+        if u.memos {
+            ok &= store::save(&file("memos.json"), &st.memos.list).is_ok();
+        }
         if u.own {
             ok &= store::save(&file("events.json"), &st.own).is_ok();
         }
@@ -2384,6 +2391,7 @@ impl App {
     fn leave(&mut self) {
         wins::hide_banners(false, false);
         self.screen_time();
+        self.keep_memo();
         self.save();
         audio::stop_listening();
         keys::stop();

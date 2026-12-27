@@ -137,13 +137,13 @@ mod tests {
     fn forgets_only_what_is_not_the_users() {
         let dir = std::env::temp_dir().join(format!("smooth-forget-{}", std::process::id()));
         std::fs::create_dir_all(dir.join("calendars")).unwrap();
-        for f in ["claude.json", "crash.txt", "update.json", "banner.txt", "calendars/a.ics", "config.toml", "todos.json"] {
+        for f in ["claude.json", "crash.txt", "update.json", "banner.txt", "calendars/a.ics", "config.toml", "memos.json", "todos.json"] {
             std::fs::write(dir.join(f), "x").unwrap();
         }
         forget(&dir);
         let mut left: Vec<_> = std::fs::read_dir(&dir).unwrap().flatten().map(|e| e.file_name().into_string().unwrap()).collect();
         left.sort();
-        assert_eq!(left, ["config.toml", "todos.json"]);
+        assert_eq!(left, ["config.toml", "memos.json", "todos.json"]);
         left.iter().for_each(|f| std::fs::remove_file(dir.join(f)).unwrap());
         forget(&dir);
         assert!(!dir.exists(), "an empty folder is of no use to anyone");

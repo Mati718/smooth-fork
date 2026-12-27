@@ -79,6 +79,7 @@ pub mod g {
     pub const WINDOW: char = '\u{E8A7}';
     pub const FOCUS: char = '\u{F272}';
     pub const TODO: char = '\u{E9D5}';
+    pub const NOTE: char = '\u{E70B}';
     pub const STASH: char = '\u{F0E3}';
     pub const BOLT: char = '\u{E945}';
     pub const SCREEN: char = '\u{E7F4}';
@@ -296,8 +297,13 @@ impl<'a, 'p> Ui<'a, 'p> {
     }
     pub fn segments(&mut self, r: Rect, items: &[(String, bool, Act)]) {
         self.p.fill(r, 12.0, self.c.well);
-        let cells = r.inset(3.0, 3.0).columns(items.len(), 3.0);
-        for ((label, on, act), cell) in items.iter().zip(cells) {
+        let mut row = r.inset(3.0, 3.0);
+        let room = row.w - 3.0 * (items.len() as f32 - 1.0);
+        let need: Vec<f32> = items.iter().map(|(l, on, _)| self.p.measure(l, 12.5, if *on { 600 } else { 400 }) + 12.0).collect();
+        let widths = widths(&need, room);
+        for ((label, on, act), w) in items.iter().zip(widths) {
+            let cell = row.cut_left(w);
+            row.cut_left(3.0);
             if *on {
                 self.p.fill(cell, 9.5, self.c.raised);
             }
@@ -397,6 +403,20 @@ impl<'a, 'p> Ui<'a, 'p> {
     }
 }
 
+/// Equal parts, unless a long name needs more than its own.
+fn widths(need: &[f32], room: f32) -> Vec<f32> {
+    let n = need.len().max(1) as f32;
+    if need.iter().all(|w| *w <= room / n) {
+        return vec![room / n; need.len()];
+    }
+    let all: f32 = need.iter().sum();
+    if all <= room {
+        need.iter().map(|w| w + (room - all) / n).collect()
+    } else {
+        need.iter().map(|w| w * room / all).collect()
+    }
+}
+
 pub fn letter(p: &Painter, c: &Palette, name: &str, r: Rect) {
     p.fill(r, r.h * 0.26, c.track);
     let l: String = name.chars().next().unwrap_or('?').to_uppercase().collect();
@@ -430,4 +450,17 @@ pub fn bytes(n: u64) -> String {
     };
     let s = if v >= 100.0 || u == "KB" { format!("{v:.0}") } else { format!("{v:.1}") };
     format!("{} {}", if smooth_core::i18n::decimal_comma() { s.replace('.', ",") } else { s }, smooth_core::i18n::tr(u))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tabs_share_the_room() {
+        assert_eq!(widths(&[40.0, 60.0], 200.0), [100.0, 100.0]);
+        assert_eq!(widths(&[40.0, 120.0], 200.0), [60.0, 140.0]);
+        assert_eq!(widths(&[100.0, 300.0], 200.0), [50.0, 150.0]);
+        assert!(widths(&[], 200.0).is_empty());
+    }
 }

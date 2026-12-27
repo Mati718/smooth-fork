@@ -170,7 +170,12 @@ impl App {
 
             Act::Tab(t) => {
                 self.set_field(None);
+                self.keep_memo();
                 self.st.tab = t;
+                if t == Tab::Memos && self.focus.is_none() {
+                    // Ready to write at once.
+                    self.set_field(Some(Field::Memo));
+                }
                 self.dirty |= topic::VIEW;
             }
             Act::Paste(id) => self.paste(id),
@@ -202,6 +207,33 @@ impl App {
                     self.st.todos.remove(i);
                 }
                 self.todos_changed();
+            }
+            Act::MemoEdit(id) => {
+                // What was being written is kept first.
+                self.keep_memo();
+                if let Some(text) = self.st.memos.get(id).map(|m| m.text.clone()) {
+                    self.st.memos.open = Some(id);
+                    self.show_focus(None);
+                    self.set_field(Some(Field::Memo));
+                    self.st.drafts.insert(Field::Memo, TextBox::new(&text));
+                    self.dirty |= topic::EDIT;
+                }
+            }
+            Act::MemoCopy(id) => {
+                if let Some(text) = self.st.memos.get(id).map(|m| m.text.clone()) {
+                    if self.copy(&text) {
+                        self.keep(StashKind::Text(text));
+                        self.close(true);
+                        self.say(tr("Copied"), "");
+                    }
+                }
+            }
+            Act::MemoDelete(id) => {
+                if self.st.memos.delete(id) {
+                    self.st.drafts.insert(Field::Memo, TextBox::default());
+                    self.dirty |= topic::EDIT;
+                }
+                self.memos_changed();
             }
             Act::Agent(id) => {
                 if self.st.toast.as_ref().is_some_and(|t| t.to == To::Thread(id.clone())) {
@@ -530,6 +562,22 @@ impl App {
         self.after(Tick::Save, 500);
         self.dirty |= topic::LISTS;
     }
+    fn memos_changed(&mut self) {
+        self.unsaved.memos = true;
+        self.after(Tick::Save, 500);
+        self.dirty |= topic::LISTS;
+    }
+    /// A quick note is kept also when nobody pressed Enter.
+    pub fn keep_memo(&mut self) {
+        let text = self.st.drafts.remove(&Field::Memo).unwrap_or_default().text;
+        if self.st.memos.write(&text) {
+            self.memos_changed();
+        }
+        if self.st.field == Some(Field::Memo) {
+            self.st.drafts.entry(Field::Memo).or_default();
+        }
+        self.dirty |= topic::EDIT;
+    }
     fn events_changed(&mut self) {
         self.unsaved.own = true;
         self.after(Tick::Save, 500);
@@ -545,6 +593,7 @@ impl App {
         };
         match f {
             Field::Search | Field::Filter | Field::Clips => {}
+            Field::Memo => self.keep_memo(),
             Field::Todo | Field::Agenda => {
                 let today = self.st.today();
                 // On another day's page a day has to be named only to mean a different one.
