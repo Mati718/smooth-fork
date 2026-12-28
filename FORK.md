@@ -3,6 +3,13 @@
 To, co jest pod numerem wersji, staje się opisem jej wydania, a program pokazuje to przed aktualizacją. Zmiany z oryginalnego Smootha
 są w [CHANGELOG.md](CHANGELOG.md).
 
+## 0.6.0-13
+
+### Naprawione
+
+- Wpisanie „ą” nie kasuje już tekstu w notatkach ani w innych polach. Prawy Alt był brany za Ctrl, więc „ą” zaznaczało całość jak Ctrl+A,
+  a „ć” i „ź” kopiowały i wycinały zaznaczony tekst.
+
 ## 0.6.0-12
 
 ### Nowe

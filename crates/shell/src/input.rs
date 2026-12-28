@@ -754,7 +754,7 @@ impl App {
         }
     }
     pub fn typed(&mut self, c: char) {
-        if self.key_used || c.is_control() || win::held(VK_CONTROL) && !win::held(VK_MENU) {
+        if self.key_used || c.is_control() || shortcut(win::held(VK_CONTROL), win::held(VK_MENU)) {
             return;
         }
         if self.shown.menu.is_some() {
@@ -792,7 +792,7 @@ impl App {
         if self.composing() {
             return;
         }
-        let (ctrl, shift) = (win::held(VK_CONTROL), win::held(VK_SHIFT));
+        let (ctrl, shift) = (shortcut(win::held(VK_CONTROL), win::held(VK_MENU)), win::held(VK_SHIFT));
         if self.shown.panel.is_none() && self.shown.menu.is_none() {
             return;
         }
@@ -1326,6 +1326,11 @@ fn answer(open: Option<(&What, isize)>, key: &What, here: isize, any: bool) -> A
     }
 }
 
+/// Is Ctrl held for a shortcut? The right Alt reports itself as Ctrl+Alt: what comes with it is a letter, ą and not Ctrl+A.
+fn shortcut(ctrl: bool, alt: bool) -> bool {
+    ctrl && !alt
+}
+
 fn pointer_moved(origin: &mut Option<(i32, i32)>, at: (i32, i32)) -> bool {
     match *origin {
         Some(start) if (at.0 - start.0).abs().max((at.1 - start.1).abs()) <= 4 => false,
@@ -1340,6 +1345,14 @@ fn pointer_moved(origin: &mut Option<(i32, i32)>, at: (i32, i32)) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_right_alt_writes_letters() {
+        assert!(shortcut(true, false));
+        assert!(!shortcut(true, true));
+        assert!(!shortcut(false, true));
+        assert!(!shortcut(false, false));
+    }
 
     #[test]
     fn win_b_skips_controls_and_hidden_icons() {
