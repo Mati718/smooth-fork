@@ -1,5 +1,5 @@
 //! What the pill and the clock open: the music, and the day with its timer, things kept and calendar.
-use super::bar::{greeting, music_color, volume_glyph};
+use super::bar::{greeting, music_color, volume_slider};
 use crate::state::*;
 use crate::ui::*;
 use smooth_compose::Align;
@@ -228,7 +228,7 @@ pub fn music(ui: &mut Ui) {
     if !sources(st).is_empty() {
         a.cut_top(6.0);
     }
-    ui.slider(a.cut_top(38.0), if st.sound.muted { 0.0 } else { st.sound.volume }, Some(volume_glyph(st)), tr("Volume"), Slide::Volume);
+    volume_slider(ui, a.cut_top(38.0));
     if st.timer.is_some() {
         a.cut_top(10.0);
         timer(ui, a.cut_top(52.0));

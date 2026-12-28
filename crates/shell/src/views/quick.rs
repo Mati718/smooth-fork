@@ -1,5 +1,5 @@
 //! Quick settings: what the status island grows into.
-use super::bar::{battery_glyph, net_glyph, percent, volume_glyph};
+use super::bar::{battery_glyph, net_glyph, percent, volume_slider};
 use crate::state::*;
 use crate::ui::*;
 use smooth_core::i18n::tr;
@@ -216,7 +216,7 @@ fn main(ui: &mut Ui, mut a: Rect) {
     let mut volume = a.cut_top(38.0);
     let button = volume.cut_right(38.0);
     volume.cut_right(6.0);
-    ui.slider(volume, if st.sound.muted { 0.0 } else { st.sound.volume }, Some(volume_glyph(st)), tr("Volume"), Slide::Volume);
+    volume_slider(ui, volume);
     a.cut_top(10.0);
 
     let label = tr("Volume mixer");

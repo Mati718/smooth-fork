@@ -178,6 +178,15 @@ fn on_bar(st: &State) -> impl Iterator<Item = (&smooth_core::usage::Plan, smooth
 pub fn percent(v: f32) -> String {
     smooth_core::i18n::percent((v.clamp(0.0, 1.0) * 100.0).round() as u32)
 }
+/// The slider of the volume with its number beside it. The number has the room of the longest one, so the slider keeps its length.
+pub fn volume_slider(ui: &mut Ui, mut r: Rect) {
+    let st = ui.st;
+    let v = if st.sound.muted { 0.0 } else { st.sound.volume };
+    let number = r.cut_right(ui.p.measure(&percent(1.0), 13.0, 600).ceil() + 1.0);
+    r.cut_right(10.0);
+    ui.right(&percent(v), number, 13.0, 600, ui.c.text);
+    ui.slider(r, v, Some(volume_glyph(st)), tr("Volume"), Slide::Volume);
+}
 pub fn load_color(c: &Palette, v: f32) -> Color {
     if v > 0.92 {
         c.bad

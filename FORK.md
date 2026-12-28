@@ -3,6 +3,12 @@
 To, co jest pod numerem wersji, staje się opisem jej wydania, a program pokazuje to przed aktualizacją. Zmiany z oryginalnego Smootha
 są w [CHANGELOG.md](CHANGELOG.md).
 
+## 0.6.0-12
+
+### Nowe
+
+- Obok suwaka głośności jest liczba od 0 do 100, w szybkich ustawieniach i w panelu muzyki. Pigułka i mikser już ją pokazywały.
+
 ## 0.6.0-11
 
 ### Nowe
