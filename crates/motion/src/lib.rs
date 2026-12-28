@@ -183,6 +183,10 @@ impl Motion {
     pub fn follow(&self) -> Option<Spring> {
         self.spring(22.0, 0.82)
     }
+    /// One part of a panel giving way to another. It stops where it belongs, as words are to be read there.
+    pub fn turn(&self) -> Option<Spring> {
+        self.spring(17.0, 1.0)
+    }
     pub fn content_in(&self) -> Duration {
         self.time(150.0)
     }

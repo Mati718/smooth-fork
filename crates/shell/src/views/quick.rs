@@ -226,6 +226,7 @@ fn main(ui: &mut Ui, mut a: Rect) {
 
     // On a screen too low for the whole list, the list gives way and not what is under it.
     let mut tiles = a.cut_top(if st.mixer { middle(st).min(a.h - below(st)) } else { TILES });
+    ui.out.fold = Some((tiles.y - 5.0, tiles.bottom() - 4.0));
     if st.mixer {
         ui.text(label, tiles.cut_top(NAME).inset(4.0, 0.0), 12.5, 600, c.dim);
         tiles.cut_bottom(12.0);

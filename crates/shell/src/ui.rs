@@ -158,6 +158,10 @@ impl PartialEq for Drawn {
     }
 }
 
+/// How round a switch with several choices is, and the mark in it.
+pub const GROOVE: f32 = 12.0;
+pub const KNOB: f32 = 9.5;
+
 /// Everything a view declares besides what it paints.
 #[derive(Default, Clone)]
 pub struct Out {
@@ -165,6 +169,10 @@ pub struct Out {
     /// Where the scrolled part goes and how tall it is.
     pub body: Option<(Rect, f32)>,
     pub caret: Option<Rect>,
+    /// From where to where the part goes that another one can take the place of. What is above and below it stays.
+    pub fold: Option<(f32, f32)>,
+    /// Switches with several choices: the groove, and the choice that is on. Here they are only declared, and the mark glides.
+    pub knobs: Vec<(Rect, Rect)>,
     /// The selection frame; it glides between places.
     pub ring: Option<(Rect, f32)>,
     pub sprites: Vec<Sprite>,
@@ -182,6 +190,8 @@ pub struct Ui<'a, 'p> {
     pub c: Palette,
     pub out: Out,
     pub ctx: Ctx,
+    /// Whoever paints this shows `knobs` itself.
+    pub glides: bool,
 }
 
 /// What depends on the screen the view is on.
@@ -203,7 +213,7 @@ pub enum Kind {
 
 impl<'a, 'p> Ui<'a, 'p> {
     pub fn new(p: &'a mut Painter<'p>, st: &'a State, ctx: Ctx) -> Self {
-        Ui { p, st, c: st.pal, out: Out::default(), ctx }
+        Ui { p, st, c: st.pal, out: Out::default(), ctx, glides: false }
     }
     pub fn style(size: f32, weight: u16, color: Color, align: Align) -> TextStyle {
         TextStyle { size, weight, align, color, wrap: false }
@@ -296,7 +306,10 @@ impl<'a, 'p> Ui<'a, 'p> {
         s.value = v;
     }
     pub fn segments(&mut self, r: Rect, items: &[(String, bool, Act)]) {
-        self.p.fill(r, 12.0, self.c.well);
+        let glides = self.glides && items.iter().any(|i| i.1);
+        if !glides {
+            self.p.fill(r, GROOVE, self.c.well);
+        }
         let mut row = r.inset(3.0, 3.0);
         let room = row.w - 3.0 * (items.len() as f32 - 1.0);
         let need: Vec<f32> = items.iter().map(|(l, on, _)| self.p.measure(l, 12.5, if *on { 600 } else { 400 }) + 12.0).collect();
@@ -304,11 +317,13 @@ impl<'a, 'p> Ui<'a, 'p> {
         for ((label, on, act), w) in items.iter().zip(widths) {
             let cell = row.cut_left(w);
             row.cut_left(3.0);
-            if *on {
-                self.p.fill(cell, 9.5, self.c.raised);
+            if *on && glides {
+                self.out.knobs.push((r, cell));
+            } else if *on {
+                self.p.fill(cell, KNOB, self.c.raised);
             }
             self.center(label, cell.inset(4.0, 0.0), 12.5, if *on { 600 } else { 400 }, if *on { self.c.text } else { self.c.dim });
-            let s = self.spot(cell, label, 9.5, act.clone());
+            let s = self.spot(cell, label, KNOB, act.clone());
             s.role = Role::Radio(*on);
         }
     }

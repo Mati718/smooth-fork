@@ -111,6 +111,19 @@ pub fn topics(w: &What) -> u32 {
 pub struct Key {
     shell: String,
     content: String,
+    /// Which of the lists it is, in the order of their names.
+    place: usize,
+    /// Whether the part that unfolds has done so.
+    open: bool,
+}
+impl Key {
+    /// On which side of the other list this one is: -1 or 1, or 0 where that means nothing.
+    pub fn side(&self, old: &Key) -> f32 {
+        (self.place as f32 - old.place as f32).clamp(-1.0, 1.0)
+    }
+    pub fn open(&self) -> bool {
+        self.open
+    }
 }
 
 /// How much of a surface a change replaces.
@@ -120,6 +133,8 @@ pub enum Change {
     InPlace,
     /// The same panel, another list in it: the chrome stays, only the list cross-fades.
     Content,
+    /// The same panel, a part of it opens or closes: what is above and below only makes room.
+    Fold,
     /// Another panel: the whole page cross-fades.
     Page,
 }
@@ -129,6 +144,8 @@ pub fn change(old: &Key, new: &Key) -> Change {
         Change::Page
     } else if old.content != new.content {
         Change::Content
+    } else if old.open != new.open {
+        Change::Fold
     } else {
         Change::InPlace
     }
@@ -155,7 +172,8 @@ pub fn key(st: &State, w: &What) -> Key {
         What::Settings(p) => ("settings".into(), format!("{p:?}")),
         w => (format!("{w:?}"), String::new()),
     };
-    Key { shell, content }
+    let place = if *w == What::Home { home::place(st) } else { 0 };
+    Key { shell, content, place, open: *w == What::Quick(Quick::Main) && st.mixer }
 }
 
 /// Size in units of the interface, before scaling.
@@ -253,6 +271,7 @@ mod tests {
         st.tab = Tab::Notes;
         let todo = key(&st, &What::Home);
         assert_eq!(change(&home, &todo), Change::Content);
+        assert_eq!((todo.side(&home), home.side(&todo), home.side(&home)), (1.0, -1.0, 0.0));
         st.month = true;
         assert_eq!(change(&todo, &key(&st, &What::Home)), Change::InPlace);
         assert_eq!(change(&key(&st, &What::Settings(Page::General)), &key(&st, &What::Settings(Page::Look))), Change::Content);
@@ -260,6 +279,9 @@ mod tests {
         st.sort = smooth_core::stash::Sort::Pictures;
         assert_eq!(change(&clips, &key(&st, &What::Clips)), Change::Content);
         assert_eq!(change(&key(&st, &What::Quick(Quick::Main)), &key(&st, &What::Quick(Quick::Wifi))), Change::Page);
+        let tiles = key(&st, &What::Quick(Quick::Main));
+        st.mixer = true;
+        assert_eq!(change(&tiles, &key(&st, &What::Quick(Quick::Main))), Change::Fold);
         assert_eq!(change(&key(&st, &What::Welcome(0)), &key(&st, &What::Welcome(1))), Change::Page);
         assert_eq!(change(&home, &key(&st, &What::Settings(Page::General))), Change::Page);
     }

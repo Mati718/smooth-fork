@@ -1,7 +1,7 @@
 //! A piece of glass together with what is in it. Painting happens only here; everything that
 //! moves is handed to the compositor.
-use crate::state::{Field, State, What};
-use crate::ui::{draw_sprite, Ctx, Drawn, Out, Spot, Sprite, Ui};
+use crate::state::{Field, Quick, State, What};
+use crate::ui::{draw_sprite, Ctx, Drawn, Out, Spot, Sprite, Ui, GROOVE, KNOB};
 use crate::views;
 use smooth_compose::glass::{fade, go, scale, zoom};
 use smooth_compose::parts::{glide, soft_edges, Caret, Frame, Lens, Marquee, Wave};
@@ -236,6 +236,21 @@ pub enum Poke {
 pub const LEAP: f32 = 15.0;
 pub const STEP: f32 = 6.0;
 
+/// A page in three pieces for as long as the one in the middle gives way to another or changes its
+/// height. The upper piece is the page itself, the lower one keeps to the lower edge of the glass.
+struct Fold {
+    /// The window onto the middle.
+    room: ContainerVisual,
+    /// What comes in: the middle of the page, with the list and the caret.
+    new: ContainerVisual,
+    mid: SpriteVisual,
+    foot: SpriteVisual,
+    until: Instant,
+}
+/// How far away a list sets out sideways, and what unfolds.
+const ASIDE: f32 = 40.0;
+const DOWN: f32 = 18.0;
+
 /// One content of the glass. Another panel is a new page fading in; another list under the
 /// same chrome keeps this page and cross-fades only the list.
 pub struct Page {
@@ -253,6 +268,10 @@ pub struct Page {
     sprites: HashMap<String, Live>,
     /// On their way out: from where to take them, and when.
     gone: Vec<(ContainerVisual, Visual, Instant)>,
+    knobs: Vec<(Frame, Frame)>,
+    fold: Option<Fold>,
+    /// It hangs on the upper edge of the glass for as long as that moves.
+    hangs: bool,
     turned: bool,
     /// Follows the pointer, so it is not told where to be.
     pub held: Option<String>,
@@ -281,6 +300,9 @@ impl Page {
             marquee: None,
             sprites: HashMap::new(),
             gone: vec![],
+            knobs: vec![],
+            fold: None,
+            hangs: false,
             turned: false,
             held: None,
             out: Out::default(),
@@ -289,8 +311,98 @@ impl Page {
 
     fn drop_part(&self, v: &impl Interface) {
         if let Ok(v) = v.cast::<Visual>() {
-            let _ = self.root.Children().and_then(|c| c.Remove(&v));
+            let _ = v.Parent().and_then(|p| p.Children()).and_then(|c| c.Remove(&v));
         }
+    }
+    /// Where the list and the caret belong.
+    fn host(&self) -> &ContainerVisual {
+        self.fold.as_ref().map_or(&self.root, |f| &f.new)
+    }
+    fn pin(&self, glass: &Glass) -> Result<()> {
+        let (w, h) = (self.size.w, self.size.h);
+        [&self.root, &self.above].into_iter().try_for_each(|v| if self.hangs { glass.hang(v, w, h) } else { glass.pin(v, w, h) })
+    }
+
+    /// Take the page apart. With `from` the middle that is there now leaves, and the one painted next comes from
+    /// that far away.
+    fn take_apart(&mut self, cx: &Cx, from: Option<(f32, f32)>) -> Result<()> {
+        self.put_together()?;
+        let c = &cx.gfx.compositor;
+        let sprite = |l: &Layer| -> Result<SpriteVisual> {
+            let v = c.CreateSpriteVisual()?;
+            v.SetBrush(l.brush())?;
+            Ok(v)
+        };
+        let (room, new) = (c.CreateContainerVisual()?, c.CreateContainerVisual()?);
+        let kids = self.root.Children()?;
+        if let (Some((dx, dy)), Some((top, bottom))) = (from, self.out.fold) {
+            let next = cx.gfx.layer()?;
+            kids.InsertAbove(&next.visual, &self.chrome.visual)?;
+            let was = std::mem::replace(&mut self.chrome, next);
+            kids.Remove(&was.visual)?;
+            cut(&was.visual, (top * cx.scale).round(), (bottom * cx.scale).round())?;
+            let old = c.CreateContainerVisual()?;
+            old.Children()?.InsertAtTop(&was.visual)?;
+            if let Some(b) = self.body.take() {
+                self.drop_part(&b.clip);
+                old.Children()?.InsertAtTop(&b.clip)?;
+            }
+            if let Some(c) = self.caret.take() {
+                self.drop_part(&c.visual);
+            }
+            room.Children()?.InsertAtTop(&old)?;
+            let (k, on) = (cx.scale, cx.motion.turn());
+            fade(&old, None, 0.0, cx.motion.content_out().mul_f32(1.5), Duration::ZERO)?;
+            fade(&new, Some(0.0), 1.0, cx.motion.content_in().mul_f32(1.5), Duration::ZERO)?;
+            for (n, d) in [(h!("Offset.X"), dx * k), (h!("Offset.Y"), dy * k)].into_iter().filter(|(_, d)| *d != 0.0) {
+                go(&old, n, Some(0.0), -d, on, Duration::ZERO)?;
+                go(&new, n, Some(d), 0.0, on, Duration::ZERO)?;
+            }
+        } else if let Some(b) = &self.body {
+            self.drop_part(&b.clip);
+            new.Children()?.InsertAtTop(&b.clip)?;
+        }
+        let (mid, foot) = (sprite(&self.chrome)?, sprite(&self.chrome)?);
+        new.Children()?.InsertAtBottom(&mid)?;
+        room.Children()?.InsertAtTop(&new)?;
+        kids.InsertAbove(&room, &self.chrome.visual)?;
+        kids.InsertAbove(&foot, &self.chrome.visual)?;
+        let time = cx.motion.turn().map_or(0.0, |s| s.settle(0.002));
+        self.fold = Some(Fold { room, new, mid, foot, until: Instant::now() + Duration::from_secs_f32(time) });
+        Ok(())
+    }
+    /// Cut the pieces to what the page looks like now.
+    fn lay(&mut self, cx: &Cx, glass: &Glass) -> Result<()> {
+        let Some(f) = &self.fold else { return Ok(()) };
+        let Some((top, bottom)) = self.out.fold else { return self.put_together() };
+        let (top, bottom) = ((top * cx.scale).round(), (bottom * cx.scale).round());
+        let all = self.chrome.visual.Size()?;
+        for v in [&f.mid, &f.foot] {
+            v.SetSize(all)?;
+        }
+        cut(&self.chrome.visual, 0.0, top)?;
+        cut(&f.mid, top, bottom)?;
+        cut(&f.foot, bottom, all.Y)?;
+        f.room.SetClip(&self.root.Compositor()?.CreateInsetClipWithInsets(0.0, top, 0.0, 0.0)?)?;
+        if self.hangs {
+            glass.stand(&f.foot.cast()?, self.size.h)?;
+            glass.reach(&f.room.cast()?, self.size.w, self.size.h - bottom)
+        } else {
+            f.room.SetSize(Vector2 { X: self.size.w, Y: bottom })
+        }
+    }
+    /// Everything is where it belongs: one piece again.
+    fn put_together(&mut self) -> Result<()> {
+        let Some(f) = self.fold.take() else { return Ok(()) };
+        let kids = self.root.Children()?;
+        for v in [self.body.as_ref().map(|b| b.clip.cast::<Visual>()), self.caret.as_ref().map(|c| c.visual.cast())].into_iter().flatten() {
+            let v = v?;
+            self.drop_part(&v);
+            kids.InsertAtTop(&v)?;
+        }
+        self.chrome.visual.SetClip(None)?;
+        kids.Remove(&f.room)?;
+        kids.Remove(&f.foot)
     }
 
     /// The list that was there fades out under the new one, then goes.
@@ -308,16 +420,17 @@ impl Page {
         let p = px(at, k);
         if (p.w, p.h) != (self.size.w, self.size.h) {
             self.size = p;
-            glass.pin(&self.root, p.w, p.h)?;
-            glass.pin(&self.above, p.w, p.h)?;
+            self.pin(glass)?;
             // These are as large as the page.
-            for f in [self.hover.take(), self.ring.take(), self.focus.take()].into_iter().flatten() {
+            let knobs = std::mem::take(&mut self.knobs).into_iter().flat_map(|(a, b)| [a, b]);
+            for f in [self.hover.take(), self.ring.take(), self.focus.take()].into_iter().flatten().chain(knobs) {
                 self.drop_part(&f.visual);
             }
         }
         let mut out = Out::default();
         self.chrome.paint(at.w, at.h, k, |p| {
             let mut ui = Ui::new(p, cx.st, cx.ctx);
+            ui.glides = true;
             views::draw(&mut ui, w);
             out = ui.out;
         })?;
@@ -328,8 +441,10 @@ impl Page {
             Some((area, total)) => {
                 if swap || self.body.as_ref().is_none_or(|b| b.area != area || b.total != total) {
                     let was = self.body.take();
-                    let mut b = Body::new(cx, &self.root, area, total)?;
-                    if swap {
+                    let mut b = Body::new(cx, self.host(), area, total)?;
+                    if self.fold.is_some() && was.is_none() {
+                        // It comes in with the middle of the page.
+                    } else if swap {
                         b.scroll = 0.0;
                         fade(&b.clip, Some(0.0), 1.0, cx.motion.content_in(), Duration::ZERO)?;
                         if let Some(old) = was {
@@ -361,12 +476,29 @@ impl Page {
             self.hover(cx, None)?;
             self.focus(cx, w, None)?;
         }
-        Ok(())
+        self.lay(cx, glass)
     }
 
     fn parts(&mut self, cx: &Cx) -> Result<()> {
         let (k, pal, kids) = (cx.scale, &cx.st.pal, self.root.Children()?);
         let area = (self.size.w, self.size.h);
+        while self.knobs.len() > self.out.knobs.len() {
+            let Some((a, b)) = self.knobs.pop() else { break };
+            self.drop_part(&a.visual);
+            self.drop_part(&b.visual);
+        }
+        for (i, (groove, knob)) in self.out.knobs.iter().enumerate() {
+            if self.knobs.len() == i {
+                let (a, b) = (Frame::new(cx.gfx, area, 0.0, pal.well)?, Frame::new(cx.gfx, area, 0.0, pal.raised)?);
+                // Under what is painted: the names lie on top.
+                kids.InsertAtBottom(&b.visual)?;
+                kids.InsertAtBottom(&a.visual)?;
+                self.knobs.push((a, b));
+            }
+            let (a, b) = &self.knobs[i];
+            a.go(px(*groove, k), GROOVE * k, None, Duration::ZERO)?;
+            b.go(px(*knob, k), KNOB * k, cx.motion.turn(), Duration::ZERO)?;
+        }
         match self.out.ring {
             Some((r, q)) => {
                 if self.ring.is_none() {
@@ -430,7 +562,7 @@ impl Page {
             Some(r) => {
                 if self.caret.is_none() {
                     let c = Caret::new(cx.gfx, pal.accent)?;
-                    kids.InsertAtTop(&c.visual)?;
+                    self.host().Children()?.InsertAtTop(&c.visual)?;
                     self.caret = Some(c);
                 }
                 self.caret.as_ref().unwrap().place(px(r, k))?;
@@ -777,7 +909,20 @@ impl Page {
         let _ = glass.content.Children().and_then(|c| c.Remove(&self.root));
         let _ = glass.above.Children().and_then(|c| c.Remove(&self.above));
     }
-    fn tick(&mut self, now: Instant) -> Option<Instant> {
+    fn tick(&mut self, now: Instant, glass: &Glass) -> Option<Instant> {
+        let mut again = None;
+        if let Some(f) = &self.fold {
+            if now < f.until {
+                again = Some(f.until);
+            } else if self.hangs && !glass.settled(now) {
+                again = Some(now + glass.left(now).max(Duration::from_millis(40)));
+            } else {
+                let _ = self.put_together();
+                if std::mem::take(&mut self.hangs) {
+                    let _ = self.pin(glass);
+                }
+            }
+        }
         // Touching the compositor without need would wake this thread again, forever.
         self.gone.retain(|(host, v, t)| {
             if now >= *t {
@@ -785,8 +930,13 @@ impl Page {
             }
             now < *t
         });
-        self.gone.iter().map(|g| g.2).min()
+        self.gone.iter().map(|g| g.2).chain(again).min()
     }
+}
+
+/// Show only what is between two heights.
+fn cut(v: &SpriteVisual, top: f32, bottom: f32) -> Result<()> {
+    v.SetClip(&v.Compositor()?.CreateInsetClipWithInsets(0.0, top, 0.0, (v.Size()?.Y - bottom).max(0.0))?)
 }
 
 pub struct Surface {
@@ -828,7 +978,26 @@ impl Surface {
         }
         self.what = what.clone();
         let sized = (px(r, cx.scale).w, px(r, cx.scale).h) != (self.page.size.w, self.page.size.h);
-        if change == views::Change::Content {
+        // Nothing glides for those who switched that off, nor where a view does not say what stays.
+        let parted = !cx.motion.reduced && self.page.out.fold.is_some();
+        let side = key.side(&self.key);
+        if change == views::Change::Content && parted && side != 0.0 {
+            // The list comes from where its name is.
+            self.key = key;
+            self.swapped = true;
+            self.page.take_apart(cx, Some((ASIDE * side, 0.0)))?;
+            self.page.paint(cx, &self.glass, what, r, true)?;
+        } else if parted && (change == views::Change::Fold || change == views::Change::InPlace && sized && *what == What::Quick(Quick::Main)) {
+            let from = if key.open() { -DOWN } else { DOWN };
+            self.key = key;
+            if change == views::Change::Fold || self.page.fold.is_none() {
+                self.page.take_apart(cx, (change == views::Change::Fold).then_some((0.0, from)))?;
+            }
+            if !std::mem::replace(&mut self.page.hangs, true) {
+                self.page.pin(&self.glass)?;
+            }
+            self.page.paint(cx, &self.glass, what, r, false)?;
+        } else if change == views::Change::Content {
             // The chrome is painted again where it stands; only the list cross-fades.
             self.key = key;
             self.swapped = true;
@@ -861,7 +1030,8 @@ impl Surface {
             let was = std::mem::replace(&mut self.page, next);
             was.leave(out)?;
             self.old.push((was, Instant::now() + out));
-        } else if sized || other || dirty & views::topics(what) != 0 {
+        } else if sized || other || change == views::Change::Fold || dirty & views::topics(what) != 0 {
+            self.key = key;
             self.page.paint(cx, &self.glass, what, r, false)?;
         }
         self.rect = r;
@@ -894,7 +1064,7 @@ impl Surface {
             now < *t
         });
         let a = self.glass.tick(now).ok().flatten();
-        let b = self.page.tick(now);
+        let b = self.page.tick(now, glass);
         self.old.iter().map(|o| o.1).chain(a).chain(b).min()
     }
 }

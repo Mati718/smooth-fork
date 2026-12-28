@@ -275,6 +275,20 @@ impl Glass {
         v.StartAnimation(h!("Offset"), &x)
     }
 
+    /// Tie content to the upper edge instead: it rides along with it. At rest the two are the same.
+    pub fn hang(&self, v: &ContainerVisual, w: f32, h: f32) -> Result<()> {
+        v.SetSize(Vector2 { X: w, Y: h })?;
+        v.StartAnimation(h!("Offset"), &self.expr(&HSTRING::from(format!("Vector3(g.px - {w} * g.ax, g.py - g.h * g.ay, 0)")))?)
+    }
+    /// Within hanging content of height `h`: keep a piece of it on the lower edge.
+    pub fn stand(&self, v: &Visual, h: f32) -> Result<()> {
+        v.StartAnimation(h!("Offset"), &self.expr(&HSTRING::from(format!("Vector3(0, g.h - {h}, 0)")))?)
+    }
+    /// Within hanging content: reach down to `low` above the lower edge.
+    pub fn reach(&self, v: &Visual, w: f32, low: f32) -> Result<()> {
+        v.StartAnimation(h!("Size"), &self.expr(&HSTRING::from(format!("Vector2({w}, Max(0, g.h - {low}))")))?)
+    }
+
     fn numbers(&self, s: Shape) -> [f32; 5] {
         let (ax, ay) = self.anchor.get();
         [s.rect.x + s.rect.w * ax, s.rect.y + s.rect.h * ay, s.rect.w, s.rect.h, s.radius]

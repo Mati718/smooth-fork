@@ -22,6 +22,11 @@ pub fn tab(st: &State) -> Option<Tab> {
     let t = tabs(st);
     t.iter().copied().find(|x| *x == st.tab).or(t.first().copied())
 }
+/// Where the tab on show is among the others.
+pub fn place(st: &State) -> usize {
+    let on = tab(st);
+    tabs(st).iter().position(|t| Some(*t) == on).unwrap_or(0)
+}
 fn weeks(st: &State) -> usize {
     if !st.month {
         return 1;
@@ -105,6 +110,7 @@ pub fn draw(ui: &mut Ui) {
         ui.segments(a.cut_top(36.0), &items);
         a.cut_top(10.0);
         let mut list = a.cut_top(LIST);
+        ui.out.fold = Some((list.y - 5.0, list.bottom() + 5.0));
         a.cut_top(10.0);
         if on == Tab::Todo {
             ui.field(list.cut_bottom(36.0), Field::Todo, tr("Add a to-do"), Some(g::ADD), 13.0);

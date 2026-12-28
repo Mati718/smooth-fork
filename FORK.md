@@ -3,6 +3,14 @@
 To, co jest pod numerem wersji, staje się opisem jej wydania, a program pokazuje to przed aktualizacją. Zmiany z oryginalnego Smootha
 są w [CHANGELOG.md](CHANGELOG.md).
 
+## 0.6.0-14
+
+### Nowe
+
+- Mikser głośności rozwija się i zwija płynnie: góra panelu odjeżdża, dolny rządek stoi w miejscu, a między nimi kafelki ustępują liście.
+- Zmiana zakładki w panelu z notatkami i listą zadań jest animowana: podświetlenie sunie pod wybraną nazwę, a lista wjeżdża z jej strony. Podświetlenie sunie
+  też w innych takich przełącznikach, np. w schowku.
+
 ## 0.6.0-13
 
 ### Naprawione
