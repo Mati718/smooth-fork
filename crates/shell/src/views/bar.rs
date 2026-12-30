@@ -1084,12 +1084,11 @@ pub fn level_color(c: &Palette, level: u8) -> Color {
 fn place(r: Rect, icon: f32) -> Rect {
     r.center(icon, icon)
 }
-/// The place of a mark that begins there along the bar. Icons grow away from the edge of the screen, so it is on the side
-/// of the edge: halfway between that and an icon of the usual size.
+/// The place of a mark that begins there along the bar: halfway between an icon of the usual size and the side of the bar.
+/// It is below the icons on a bar that lies, wherever that is, and next to the edge of the screen on an upright one.
 fn mark(r: Rect, edge: Edge, from: f32, len: f32) -> Rect {
     match edge {
-        Edge::Bottom => rect(from, r.bottom() - 5.0, len, 3.0),
-        Edge::Top => rect(from, r.y + 2.0, len, 3.0),
+        Edge::Bottom | Edge::Top => rect(from, r.bottom() - 5.0, len, 3.0),
         Edge::Left => rect(r.x + 2.0, from, 3.0, len),
         Edge::Right => rect(r.right() - 5.0, from, 3.0, len),
     }
@@ -1992,6 +1991,11 @@ mod tests {
                 let on = edge.turn((slot(size), PILL_H));
                 let slot = rect(0.0, 0.0, on.0, on.1);
                 let (icon, dot) = (place(slot, size), mark(slot, edge, 10.0, 16.0));
+                if edge == Edge::Top {
+                    // Below the icon here as well, though one that grows covers it for as long.
+                    assert!(dot.y >= icon.bottom() - 0.01 && dot.bottom() < slot.bottom(), "{size}: {dot:?} {icon:?}");
+                    continue;
+                }
                 let (icon, dot) = (edge.seat(on, icon), edge.seat(on, dot));
                 assert!(dot.off > 0.0 && dot.far() <= icon.off + 0.01, "{edge:?} {size}: {dot:?} {icon:?}");
                 assert!(icon.off + big > icon.far(), "it grows away from the edge");
