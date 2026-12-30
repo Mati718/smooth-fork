@@ -3,6 +3,12 @@
 To, co jest pod numerem wersji, staje się opisem jej wydania, a program pokazuje to przed aktualizacją. Zmiany z oryginalnego Smootha
 są w [CHANGELOG.md](CHANGELOG.md).
 
+## 0.7.1-2
+
+### Naprawione
+
+- Kropki włączonych aplikacji są znowu pod ikonami, gdy pasek jest na górze ekranu. W 0.7.1-1 były nad nimi.
+
 ## 0.7.1-1
 
 Fork stoi teraz na Smoothie 0.7.1. Pełna lista jego nowości jest w [CHANGELOG.md](CHANGELOG.md), większość włącza się w ustawieniach.
