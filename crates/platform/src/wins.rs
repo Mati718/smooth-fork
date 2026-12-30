@@ -933,6 +933,11 @@ fn banner_size(r: RECT, screen: RECT, known: bool) -> bool {
     let (w, h) = (r.right - r.left, r.bottom - r.top);
     w >= 200 && w * 2 < screen.right - screen.left && (known || h * 5 < (screen.bottom - screen.top) * 4)
 }
+/// The notification centre may be a line before it is as high as the screen, and must not be taken for a banner then.
+fn has_grown(h: HWND) -> bool {
+    let mut r = RECT::default();
+    unsafe { GetWindowRect(h, &mut r) }.is_ok() && r.bottom - r.top > 8
+}
 /// The window that was one the last time. Windows keeps it for all that follow.
 static BANNER: AtomicIsize = AtomicIsize::new(0);
 static HIDE_BANNERS: AtomicBool = AtomicBool::new(false);
@@ -1040,6 +1045,7 @@ thread_local! {
     static FOLLOWED: Cell<Option<HWINEVENTHOOK>> = const { Cell::new(None) };
     static MOVED: Cell<Option<Instant>> = const { Cell::new(None) };
     static SHOWN: Cell<Option<Instant>> = const { Cell::new(None) };
+    static AWAITED: Cell<Option<HWINEVENTHOOK>> = const { Cell::new(None) };
 }
 
 /// Watch for what the shell hook does not report. Runs on its own thread; costs nothing while nothing happens.
@@ -1050,13 +1056,12 @@ pub fn watch(post: Post<Change>) {
         }
         let what = match ev {
             EVENT_OBJECT_UNCLOAKED | EVENT_OBJECT_SHOW if is_banner(h) => {
-                // Here and not in the bar, which may be busy drawing.
-                if HIDE_BANNERS.load(Relaxed) {
-                    banner(id(h), false);
-                    prepare_veil(h);
-                    veil(h, HIDE_BANNERS.load(Relaxed));
-                }
-                Change::Banner(id(h))
+                forget();
+                return came(h);
+            }
+            EVENT_OBJECT_UNCLOAKED if is_toaster(h) => {
+                wait_for(h);
+                Change::List
             }
             EVENT_SYSTEM_FOREGROUND => {
                 follow(h);
@@ -1098,6 +1103,43 @@ pub fn watch(post: Post<Change>) {
                 p(what)
             }
         });
+    }
+    fn came(h: HWND) {
+        // Here and not in the bar, which may be busy drawing.
+        if HIDE_BANNERS.load(Relaxed) {
+            banner(id(h), false);
+            prepare_veil(h);
+            veil(h, HIDE_BANNERS.load(Relaxed));
+        }
+        tell(Change::Banner(id(h)));
+    }
+    /// The first banner after Windows has started has no size yet when it is announced, and could still be the
+    /// notification centre. What it is shows as soon as it has one.
+    fn wait_for(h: HWND) {
+        unsafe extern "system" fn grown(_: HWINEVENTHOOK, _: u32, h: HWND, obj: i32, child: i32, _: u32, _: u32) {
+            if obj == OBJID_WINDOW.0 && child == 0 && has_grown(h) && is_banner(h) && !cloaked(h) {
+                forget();
+                came(h);
+            }
+        }
+        forget();
+        unsafe {
+            let thread = GetWindowThreadProcessId(h, None);
+            if thread != 0 {
+                let e = EVENT_OBJECT_LOCATIONCHANGE;
+                AWAITED.set(Some(SetWinEventHook(e, e, None, Some(grown), 0, thread, WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS)));
+            }
+        }
+        // It may have got one just now.
+        if has_grown(h) && is_banner(h) {
+            forget();
+            came(h);
+        }
+    }
+    fn forget() {
+        if let Some(old) = AWAITED.take() {
+            let _ = unsafe { UnhookWinEvent(old) };
+        }
     }
     /// Places are reported for everything that moves, the pointer included, so listen to one thread only.
     fn follow(h: HWND) {

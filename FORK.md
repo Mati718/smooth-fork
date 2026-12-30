@@ -19,6 +19,10 @@ Fork stoi teraz na Smoothie 0.7.1. Pełna lista jego nowości jest w [CHANGELOG.
 
 - Lista skopiowanych rzeczy jest na dysku zaszyfrowana. Po powrocie do 0.6 zaczęłaby się od pustej.
 
+### Naprawione
+
+- Pierwsze powiadomienie po uruchomieniu komputera nie pokazuje się już w rogu ekranu w dymku Windows, tylko na pigułce, jak następne.
+
 ## 0.6.0-14
 
 ### Nowe
