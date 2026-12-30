@@ -3,6 +3,22 @@
 To, co jest pod numerem wersji, staje się opisem jej wydania, a program pokazuje to przed aktualizacją. Zmiany z oryginalnego Smootha
 są w [CHANGELOG.md](CHANGELOG.md).
 
+## 0.7.1-1
+
+Fork stoi teraz na Smoothie 0.7.1. Pełna lista jego nowości jest w [CHANGELOG.md](CHANGELOG.md), większość włącza się w ustawieniach.
+
+### Nowe
+
+- Pasek może stać pionowo przy boku ekranu i mieć wyspy po lewej i prawej stronie.
+- Aplikacje na pasku pokazują liczbę nieprzeczytanych i postęp kopiowania, a pliki można na nie upuszczać.
+- Kafelki w szybkich ustawieniach można wybierać i układać. „Cisza” i „Nie przeszkadzać” nadal są osobno.
+- Tekst piosenki w panelu muzyki, foldery w Starcie, stoper, wirtualne pulpity, wyspa karty graficznej, wyszukiwarka w ustawieniach.
+- Lista zadań, notatek i powiadomień rośnie, gdy jest na nią miejsce na ekranie.
+
+### Zmienione
+
+- Lista skopiowanych rzeczy jest na dysku zaszyfrowana. Po powrocie do 0.6 zaczęłaby się od pustej.
+
 ## 0.6.0-14
 
 ### Nowe
