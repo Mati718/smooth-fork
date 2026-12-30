@@ -870,7 +870,12 @@ impl App {
     }
     /// See to the windows on their way into the bar or out of it, for as long as there are any.
     fn drained(&mut self) {
-        if let Some(ms) = crate::drain::step() {
+        let more = crate::drain::step();
+        for s in &mut self.screens {
+            // The window they are drawn in goes back to the size of the bar only after the last one.
+            s.drains_run = more.is_some();
+        }
+        if let Some(ms) = more {
             self.after(Tick::Drained, ms);
         }
     }

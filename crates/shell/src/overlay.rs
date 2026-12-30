@@ -275,6 +275,8 @@ pub struct Overlay {
     unseen: bool,
     /// Something is full screen here, and the edge belongs to it.
     kept_off: bool,
+    /// Windows run into the bar or out of it.
+    pub drains_run: bool,
     /// Every click on this screen ends up with us.
     covers: bool,
     /// Pixels at the end of that edge which are left to the buttons of a window.
@@ -398,6 +400,7 @@ impl Overlay {
             alone: false,
             unseen: false,
             kept_off: covered,
+            drains_run: false,
             covers: false,
             spared: 0,
             guest: 0,
@@ -1470,6 +1473,7 @@ impl Overlay {
             || !self.fading_drags.is_empty()
             || self.shot_flight.is_some()
             || self.held.is_some()
+            || self.drains_run
             || self.target.iter().flatten().any(|f| f.at().is_some());
         let furthest = self.bar.iter().map(|b| self.seat(b.1.rect).far()).fold(self.depth, f32::max);
         let rest = (!open).then(|| ((furthest + REACH) * self.scale).ceil() as i32);

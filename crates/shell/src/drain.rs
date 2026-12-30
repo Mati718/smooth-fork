@@ -52,6 +52,12 @@ pub struct Place {
     /// The windows all of this is in, from the bottom up.
     pub ours: [isize; 2],
 }
+impl Place {
+    /// With nothing open, the window all of this is drawn in is no larger than the bar. The picture needs the whole screen, and at once.
+    fn open(&self) {
+        crate::win::place(self.ours[0], self.m.x, self.m.y, self.m.w, self.m.h);
+    }
+}
 /// A window that stays on top would lie over its own picture.
 fn above(ours: [isize; 2]) {
     ours.into_iter().for_each(crate::win::raise);
@@ -336,6 +342,7 @@ impl State {
             self.looked.push(id);
         }
         let floor = Still::new(&self.gfx, &p.floor, &Bitmap::new(ground.w, ground.h, ground.bgra), l as f32, t as f32).ok()?;
+        p.open();
 
         let (tx, rx) = channel();
         let part = [x + mx, y + my, x2 + mx, y2 + my];
@@ -458,6 +465,7 @@ impl State {
         let under = self.pile[..n].iter().rev().find_map(|k| self.running.iter().find(|(h, d)| *h == k.h && d.is_on(stage)));
         let d = stage.run(&f, picture, if maximized { 0.0 } else { 8.0 * p.m.scale }, under.map(|u| &u.1), false).ok()?;
         self.running.push((self.pile[n].h, d));
+        p.open();
         if stand.top {
             above(p.ours);
         }
